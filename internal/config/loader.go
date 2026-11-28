@@ -76,7 +76,7 @@ func expandNodeEnvVars(node *yaml.Node, targetType reflect.Type) {
 	if node == nil {
 		return
 	}
-	for targetType != nil && targetType.Kind() == reflect.Ptr {
+	for targetType != nil && targetType.Kind() == reflect.Pointer {
 		targetType = targetType.Elem()
 	}
 
@@ -154,7 +154,7 @@ func yamlFieldType(structType reflect.Type, key string) reflect.Type {
 		}
 		if inline {
 			ft := f.Type
-			for ft.Kind() == reflect.Ptr {
+			for ft.Kind() == reflect.Pointer {
 				ft = ft.Elem()
 			}
 			if ft.Kind() == reflect.Struct {

@@ -275,16 +275,16 @@ func stripParens(s string) string {
 func wraps(s string) bool {
 	depth := 0
 	for i := 0; i < len(s); i++ {
-		switch c := s[i]; {
-		case c == '\'' || c == '"':
+		switch s[i] {
+		case '\'', '"':
 			end, ok := advanceQuoted(s, i)
 			if !ok {
 				return false
 			}
 			i = end
-		case c == '(':
+		case '(':
 			depth++
-		case c == ')':
+		case ')':
 			depth--
 			if depth == 0 && i != len(s)-1 {
 				return false
