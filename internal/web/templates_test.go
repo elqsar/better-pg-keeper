@@ -149,28 +149,6 @@ func TestFormatPercent(t *testing.T) {
 	}
 }
 
-func TestTruncate(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		maxLen   int
-		expected string
-	}{
-		{"short string", "hello", 10, "hello"},
-		{"exact length", "hello", 5, "hello"},
-		{"needs truncation", "hello world", 8, "hello..."},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := truncate(tt.input, tt.maxLen)
-			if result != tt.expected {
-				t.Errorf("truncate(%q, %d) = %v, want %v", tt.input, tt.maxLen, result, tt.expected)
-			}
-		})
-	}
-}
-
 func TestSeverityClass(t *testing.T) {
 	tests := []struct {
 		input    string

@@ -15,6 +15,10 @@ type Config struct {
 
 	Notifications NotificationsConfig `yaml:"notifications"`
 	IndexAdvisor  IndexAdvisorConfig  `yaml:"index_advisor"`
+
+	// UnknownKeys lists settings in the file that match no option, e.g.
+	// "thresholds.slow_querry_ms (line 12)". They have no effect.
+	UnknownKeys []string `yaml:"-"`
 }
 
 // IndexAdvisorConfig controls planning the busiest queries to propose indexes.

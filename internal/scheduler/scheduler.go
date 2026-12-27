@@ -45,12 +45,17 @@ type Scheduler struct {
 }
 
 type schedulerRun struct {
+	ctx      context.Context // ends when the scheduler stops
 	stopCh   chan struct{}
 	stopOnce sync.Once
 	cancel   context.CancelFunc
 	done     chan struct{}
 	wg       sync.WaitGroup
 }
+
+// manualTriggerTimeout bounds a manual snapshot, which blocks scheduled
+// collection while it runs.
+const manualTriggerTimeout = 5 * time.Minute
 
 // Config holds configuration for creating a Scheduler.
 type Config struct {
@@ -157,6 +162,7 @@ func NewScheduler(cfg Config) (*Scheduler, error) {
 func (s *Scheduler) Start(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	run := &schedulerRun{
+		ctx:    runCtx,
 		stopCh: make(chan struct{}),
 		cancel: cancel,
 		done:   make(chan struct{}),
@@ -253,12 +259,21 @@ func (s *Scheduler) IsRunning() bool {
 
 // TriggerSnapshot manually triggers a collection and analysis cycle.
 // Unlike scheduled collection, this runs ALL collectors regardless of their intervals.
-// Returns an error if a manual trigger is already in progress.
+// It finishes even if ctx is cancelled, so closing the browser tab that asked for
+// it does not lose the snapshot, but stops with the scheduler or after
+// manualTriggerTimeout. Returns an error if a manual trigger is already in progress.
 func (s *Scheduler) TriggerSnapshot(ctx context.Context) (*TriggerResult, error) {
 	if !s.manualMu.TryLock() {
 		return nil, fmt.Errorf("%w: manual trigger already in progress", collector.ErrCollectionInProgress)
 	}
 	defer s.manualMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), manualTriggerTimeout)
+	defer cancel()
+	if run := s.run.Load(); run != nil {
+		stop := context.AfterFunc(run.ctx, cancel)
+		defer stop()
+	}
 
 	s.logger.Printf("[scheduler] manual snapshot triggered")
 

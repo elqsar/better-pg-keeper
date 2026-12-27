@@ -9,6 +9,7 @@ import (
 
 	"github.com/elqsar/pganalyzer/internal/analyzer"
 	"github.com/elqsar/pganalyzer/internal/suggester"
+	"github.com/elqsar/pganalyzer/internal/textutil"
 )
 
 // SlowQueryRule generates suggestions for queries that exceed execution time thresholds.
@@ -131,11 +132,7 @@ func formatWindow(d time.Duration) string {
 // truncateQuery returns a truncated version of the query for display.
 func truncateQuery(query string, maxLen int) string {
 	// Remove extra whitespace
-	query = strings.Join(strings.Fields(query), " ")
-	if len(query) <= maxLen {
-		return query
-	}
-	return query[:maxLen-3] + "..."
+	return textutil.Truncate(strings.Join(strings.Fields(query), " "), maxLen)
 }
 
 // Ensure SlowQueryRule implements Rule interface.

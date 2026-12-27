@@ -499,15 +499,6 @@ func TestSuggestionDetailPageDuplicateIndex(t *testing.T) {
 }
 
 func TestHelperFunctions(t *testing.T) {
-	t.Run("truncateString", func(t *testing.T) {
-		if result := truncateString("hello world", 8); result != "hello..." {
-			t.Errorf("truncateString() = %v, want hello...", result)
-		}
-		if result := truncateString("hello", 10); result != "hello" {
-			t.Errorf("truncateString() = %v, want hello", result)
-		}
-	})
-
 	t.Run("calculateRowsPerCall", func(t *testing.T) {
 		if result := calculateRowsPerCall(100, 10); result != 10.0 {
 			t.Errorf("calculateRowsPerCall(100, 10) = %v, want 10.0", result)

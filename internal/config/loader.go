@@ -65,7 +65,56 @@ func unmarshalConfig(data []byte) (Config, error) {
 	if err := doc.Decode(&cfg); err != nil {
 		return cfg, err
 	}
+	cfg.UnknownKeys = unknownKeys(&doc, reflect.TypeOf(cfg), "")
 	return cfg, nil
+}
+
+// unknownKeys returns the settings under node that targetType has no field for,
+// with their line numbers. They are reported rather than rejected, so that a
+// leftover key does not stop monitoring after an upgrade.
+func unknownKeys(node *yaml.Node, targetType reflect.Type, path string) []string {
+	for targetType.Kind() == reflect.Pointer {
+		targetType = targetType.Elem()
+	}
+
+	var unknown []string
+	switch node.Kind {
+	case yaml.DocumentNode:
+		for _, child := range node.Content {
+			unknown = append(unknown, unknownKeys(child, targetType, path)...)
+		}
+	case yaml.AliasNode:
+		return unknownKeys(node.Alias, targetType, path)
+	case yaml.SequenceNode:
+		if targetType.Kind() != reflect.Slice {
+			return nil
+		}
+		for i, child := range node.Content {
+			unknown = append(unknown, unknownKeys(child, targetType.Elem(), fmt.Sprintf("%s[%d]", path, i))...)
+		}
+	case yaml.MappingNode:
+		if targetType.Kind() != reflect.Struct {
+			return nil
+		}
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			key, value := node.Content[i], node.Content[i+1]
+			if key.Tag == "!!merge" {
+				unknown = append(unknown, unknownKeys(value, targetType, path)...)
+				continue
+			}
+			name := key.Value
+			if path != "" {
+				name = path + "." + name
+			}
+			fieldType := yamlFieldType(targetType, key.Value)
+			if fieldType == nil {
+				unknown = append(unknown, fmt.Sprintf("%s (line %d)", name, key.Line))
+				continue
+			}
+			unknown = append(unknown, unknownKeys(value, fieldType, name)...)
+		}
+	}
+	return unknown
 }
 
 // expandNodeEnvVars walks a parsed YAML AST guided by the target Go type and

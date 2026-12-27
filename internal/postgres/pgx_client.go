@@ -437,7 +437,15 @@ func (c *PgxClient) GetTableBloat(ctx context.Context) ([]models.BloatInfo, erro
 	query := `
 		SELECT
 			s.relid, s.schemaname, s.relname, s.n_dead_tup, s.n_live_tup,
-			COALESCE(ROUND(s.n_dead_tup::numeric / NULLIF(s.n_live_tup, 0) * 100, 2), 0),
+			-- No live rows means either an emptied table or counters that restarted
+			-- after a crash or statistics reset. The row count from the last vacuum
+			-- or analyze tells them apart; without one, every row counts as dead.
+			CASE
+				WHEN s.n_dead_tup = 0 THEN 0
+				WHEN s.n_live_tup > 0 THEN ROUND(s.n_dead_tup::numeric / s.n_live_tup * 100, 2)
+				WHEN c.reltuples > 0 THEN LEAST(ROUND(s.n_dead_tup::numeric / c.reltuples::numeric * 100, 2), 100)
+				ELSE 100
+			END,
 			GREATEST(c.relpages, 0)::bigint * current_setting('block_size')::bigint
 		FROM pg_stat_user_tables s
 		JOIN pg_class c ON c.oid = s.relid

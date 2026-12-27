@@ -8,6 +8,7 @@ import (
 	"github.com/labstack/echo/v4"
 
 	"github.com/elqsar/pganalyzer/internal/models"
+	"github.com/elqsar/pganalyzer/internal/textutil"
 )
 
 // DashboardStorage defines the storage interface needed by the dashboard handler.
@@ -131,7 +132,7 @@ func (h *DashboardHandler) GetDashboard(c echo.Context) error {
 		for _, q := range summary.Top {
 			response.TopQueries = append(response.TopQueries, TopQuerySummary{
 				QueryID:         q.QueryID,
-				QueryPreview:    truncateQuery(q.QueryPreview, 80),
+				QueryPreview:    textutil.Truncate(q.QueryPreview, 80),
 				Calls:           q.Calls,
 				MeanExecTimeMs:  q.MeanExecTimeMs,
 				TotalExecTimeMs: q.TotalExecTimeMs,
@@ -168,12 +169,4 @@ func (h *DashboardHandler) GetDashboard(c echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, response)
-}
-
-// truncateQuery truncates a query string to a maximum length.
-func truncateQuery(query string, maxLen int) string {
-	if len(query) <= maxLen {
-		return query
-	}
-	return query[:maxLen-3] + "..."
 }

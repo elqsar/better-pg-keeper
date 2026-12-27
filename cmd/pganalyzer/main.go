@@ -174,6 +174,9 @@ func run(ctx context.Context, configPath string) error {
 		"log_level", cfg.Logging.Level,
 		"log_format", cfg.Logging.Format,
 	)
+	for _, key := range cfg.UnknownKeys {
+		slog.Warn("unknown setting in the config file has no effect", "setting", key)
+	}
 
 	// Record build info for metrics
 	metrics.RecordBuildInfo(version, commit, buildDate)
@@ -529,6 +532,9 @@ func runSetupCheck(ctx context.Context, configPath string, out io.Writer) (bool,
 
 	report := setup.New(opts).Run(ctx)
 	fmt.Fprintf(out, "PGAnalyzer setup check for %s\n\n", instanceRecord(cfg).Name)
+	for _, key := range cfg.UnknownKeys {
+		fmt.Fprintf(out, "Warning: unknown setting in the config file has no effect: %s\n", key)
+	}
 	setup.WriteText(out, report)
 	if opts.Storage == nil {
 		fmt.Fprintf(out, "\nNo data collected yet (%s does not exist), so history readiness is not shown.\n", cfg.Storage.Path)

@@ -37,13 +37,6 @@ postgres:
   # Default: prefer (use SSL if available)
   sslmode: ${POSTGRES_SSLMODE:-prefer}
 
-  # Connection pool settings (optional, advanced)
-  # pool:
-  #   max_conns: 5           # Maximum connections in pool
-  #   min_conns: 1           # Minimum connections to maintain
-  #   max_conn_lifetime: 1h  # Max lifetime of a connection
-  #   max_conn_idle_time: 30m # Max idle time before closing
-
 # -----------------------------------------------------------------------------
 # Storage Settings
 # -----------------------------------------------------------------------------
@@ -86,10 +79,6 @@ scheduler:
   # Should be >= snapshot_interval
   analysis_interval: 15m
 
-  # Maintenance run interval (cleanup, purging old data)
-  # Default: 24h (daily)
-  # maintenance_interval: 24h
-
 # -----------------------------------------------------------------------------
 # HTTP Server Settings
 # -----------------------------------------------------------------------------
@@ -117,17 +106,6 @@ server:
     # Password for basic auth. Required when auth is enabled; PGAnalyzer
     # refuses to start with admin/admin. Set it through the environment.
     password: ${SERVER_PASSWORD}
-
-  # Request timeout (optional)
-  # timeout: 30s
-
-  # CORS settings (optional, for API access from other domains)
-  # cors:
-  #   allowed_origins:
-  #     - https://example.com
-  #   allowed_methods:
-  #     - GET
-  #     - POST
 
 # -----------------------------------------------------------------------------
 # Analysis Thresholds
@@ -191,18 +169,6 @@ thresholds:
   # Small tables don't benefit much from indexes
   # Default: 10000
   min_table_size_for_index: 10000
-
-  # Stale Vacuum Detection (optional)
-  # ---------------------------------
-  # Days since last vacuum before flagging
-  # Default: 7 days
-  # stale_vacuum_days: 7
-
-  # Stale Analyze Detection (optional)
-  # ----------------------------------
-  # Days since last analyze before flagging
-  # Default: 7 days
-  # stale_analyze_days: 7
 
   # Disk Capacity
   # -------------

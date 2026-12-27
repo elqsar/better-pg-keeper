@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/elqsar/pganalyzer/internal/textutil"
 	"github.com/elqsar/pganalyzer/internal/verify"
 
 	"github.com/labstack/echo/v4"
@@ -37,7 +38,7 @@ func NewTemplateRenderer() (*TemplateRenderer, error) {
 		"formatOptionalRows":    formatOptionalRows,
 		"formatNumber":          formatNumber,
 		"formatPercent":         formatPercent,
-		"truncate":              truncate,
+		"truncate":              textutil.Truncate,
 		"severityClass":         severityClass,
 		"severityIcon":          severityIcon,
 		"cacheRatioClass":       cacheRatioClass,
@@ -180,14 +181,6 @@ func formatOptionalRows(f *float64) string {
 		return "Unknown"
 	}
 	return formatNumber(int64(*f + 0.5))
-}
-
-// truncate truncates a string to a maximum length.
-func truncate(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen-3] + "..."
 }
 
 // severityClass returns the CSS class for a severity level.

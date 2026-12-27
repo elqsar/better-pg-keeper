@@ -48,12 +48,13 @@ func RequestLogger(cfg RequestLoggerConfig) echo.MiddlewareFunc {
 			// Calculate duration
 			duration := time.Since(start)
 			res := c.Response()
+			status := responseStatus(c, err)
 
 			// Determine log level based on status code
 			level := slog.LevelInfo
-			if res.Status >= 500 {
+			if status >= 500 {
 				level = slog.LevelError
-			} else if res.Status >= 400 {
+			} else if status >= 400 {
 				level = slog.LevelWarn
 			}
 
@@ -61,7 +62,7 @@ func RequestLogger(cfg RequestLoggerConfig) echo.MiddlewareFunc {
 			attrs := []any{
 				"method", req.Method,
 				"path", req.URL.Path,
-				"status", res.Status,
+				"status", status,
 				"duration_ms", duration.Milliseconds(),
 				"size", res.Size,
 			}

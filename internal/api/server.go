@@ -63,6 +63,11 @@ type ServerConfig struct {
 	Setup *setup.Checker
 }
 
+const (
+	readHeaderTimeout = 10 * time.Second
+	idleTimeout       = 2 * time.Minute
+)
+
 // NewServer creates a new API server.
 func NewServer(cfg ServerConfig) (*Server, error) {
 	if cfg.Config == nil {
@@ -86,6 +91,10 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	e := echo.New()
 	e.HideBanner = true
 	e.HidePort = true
+	// Drop clients that hold a connection open without sending a request. There
+	// is no write timeout: a manual snapshot can take minutes to answer.
+	e.Server.ReadHeaderTimeout = readHeaderTimeout
+	e.Server.IdleTimeout = idleTimeout
 
 	// Set up template renderer
 	renderer, err := web.NewTemplateRenderer()

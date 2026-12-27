@@ -904,13 +904,6 @@ func (h *PageHandler) Activity(c echo.Context) error {
 
 // Helper functions
 
-func truncateString(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen-3] + "..."
-}
-
 func sortQueryStats(stats []models.QueryStat, field string, desc bool) {
 	sortStats(stats, field, desc)
 }

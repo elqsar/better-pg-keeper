@@ -3,6 +3,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -768,4 +770,102 @@ func containsSubstr(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestUnknownKeys(t *testing.T) {
+	cfg, err := LoadFromStringNoValidation(`postgres:
+  host: localhost
+  pool:
+    max_conns: 5
+thresholds:
+  slow_querry_ms: 200
+  bloat_percent_warning: 30
+notifications:
+  channels:
+    - type: webhook
+      url: https://example.com
+      headers:
+        X-Anything: goes
+      chanel: "#db"
+retention: 24h
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"postgres.pool (line 3)",
+		"thresholds.slow_querry_ms (line 6)",
+		"notifications.channels[0].chanel (line 14)",
+		"retention (line 15)",
+	}
+	if !slices.Equal(cfg.UnknownKeys, want) {
+		t.Errorf("UnknownKeys = %q, want %q", cfg.UnknownKeys, want)
+	}
+	if cfg.Thresholds.BloatPercentWarning != 30 || cfg.Thresholds.SlowQueryMs != 1000 {
+		t.Errorf("known keys were not applied: %+v", cfg.Thresholds)
+	}
+}
+
+func TestUnknownKeysAcceptsAnchorsAndMerges(t *testing.T) {
+	cfg, err := LoadFromStringNoValidation(`server: &server
+  host: 127.0.0.1
+  auth:
+    enabled: false
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.UnknownKeys) != 0 {
+		t.Errorf("UnknownKeys = %q, want none", cfg.UnknownKeys)
+	}
+	cfg, err = LoadFromStringNoValidation(`notifications:
+  channels:
+    - &base
+      type: slack
+      url: https://example.com/a
+    - <<: *base
+      url: https://example.com/b
+    - *base
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.UnknownKeys) != 0 || len(cfg.Notifications.Channels) != 3 || cfg.Notifications.Channels[1].Type != "slack" {
+		t.Errorf("UnknownKeys = %q, channels = %+v", cfg.UnknownKeys, cfg.Notifications.Channels)
+	}
+}
+
+var commentedKey = regexp.MustCompile(`^(\s*)# ( *)(- )?([a-z_]+:( .*)?)$`)
+
+// The example file must only offer options that exist, including the ones that
+// are commented out.
+func TestExampleConfigKeysExist(t *testing.T) {
+	data, err := os.ReadFile("../../configs/config.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Whole example files at the end repeat top-level keys.
+	content, _, found := strings.Cut(string(data), "# Example Configurations")
+	if !found {
+		t.Fatal("example configurations section not found")
+	}
+	var lines []string
+	uncommented := 0
+	for _, line := range strings.Split(content, "\n") {
+		if m := commentedKey.FindStringSubmatch(line); m != nil {
+			line = m[1] + m[2] + m[3] + m[4]
+			uncommented++
+		}
+		lines = append(lines, line)
+	}
+	if uncommented < 5 {
+		t.Fatalf("only %d commented options found", uncommented)
+	}
+	cfg, err := LoadFromStringNoValidation(strings.Join(lines, "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.UnknownKeys) != 0 {
+		t.Errorf("example config offers options that do not exist: %q", cfg.UnknownKeys)
+	}
 }

@@ -156,6 +156,8 @@ func TestTableDiagnostics(t *testing.T) {
 		t.Fatal("events missing from space results")
 		return models.BloatInfo{}
 	}
+	checkBloatWithoutLiveRows(t, ctx, conn, client)
+
 	fallback := getSpace(client)
 	if fallback.MeasurementSource != "stats_estimate" || fallback.FreeBytes != nil {
 		t.Fatalf("without extension = %+v", fallback)
@@ -201,5 +203,52 @@ func TestTableDiagnostics(t *testing.T) {
 	unprivileged := getSpace(plain)
 	if unprivileged.MeasurementSource != "stats_estimate" || unprivileged.FreeBytes != nil {
 		t.Fatalf("without pg_stat_scan_tables = %+v", unprivileged)
+	}
+}
+
+// checkBloatWithoutLiveRows covers tables with no live rows in the statistics:
+// really emptied, or only uncounted since the counters restarted.
+func checkBloatWithoutLiveRows(t *testing.T, ctx context.Context, conn *pgx.Conn, client postgres.Client) {
+	t.Helper()
+	for _, statement := range []string{
+		"CREATE TABLE pgk_it_space.emptied (id integer) WITH (autovacuum_enabled=false)",
+		"INSERT INTO pgk_it_space.emptied SELECT generate_series(1, 5000)",
+		"DELETE FROM pgk_it_space.emptied",
+		"CREATE TABLE pgk_it_space.recounted (id integer) WITH (autovacuum_enabled=false)",
+		"INSERT INTO pgk_it_space.recounted SELECT generate_series(1, 100000)",
+		"ANALYZE pgk_it_space.recounted",
+		// Counts are flushed at most once a second; reset only after that.
+		"SELECT pg_sleep(1.1)",
+		"SELECT pg_stat_reset_single_table_counters('pgk_it_space.recounted'::regclass)",
+		"UPDATE pgk_it_space.recounted SET id = id WHERE id <= 2000",
+	} {
+		if _, err := conn.Exec(ctx, statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	want := map[string]float64{"emptied": 100, "recounted": 2}
+	got := map[string]models.BloatInfo{}
+	// Row counters reach the statistics views with a delay.
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		if _, err := conn.Exec(ctx, "SELECT 1"); err != nil {
+			t.Fatal(err)
+		}
+		stats, err := client.GetTableBloat(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range stats {
+			if b.SchemaName == "pgk_it_space" {
+				got[b.RelName] = b
+			}
+		}
+		if got["emptied"].NDeadTup == 5000 && got["recounted"].NDeadTup == 2000 {
+			break
+		}
+	}
+	for name, percent := range want {
+		if b := got[name]; b.NLiveTup != 0 || b.NDeadTup == 0 || b.BloatPercent != percent {
+			t.Errorf("%s = %+v, want no live rows and %.0f%% bloat", name, b, percent)
+		}
 	}
 }

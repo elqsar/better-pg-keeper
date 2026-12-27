@@ -7,6 +7,7 @@ import (
 
 	"github.com/elqsar/pganalyzer/internal/analyzer"
 	"github.com/elqsar/pganalyzer/internal/models"
+	"github.com/elqsar/pganalyzer/internal/textutil"
 )
 
 // defaultSlowQueryMs is used when no threshold is configured.
@@ -47,12 +48,12 @@ func summarizeQueries(ctx context.Context, cfg *QueryWindowConfig, instanceID in
 	if w != nil {
 		summary.Window = w.Span()
 		for _, q := range w.Queries {
-			rows = append(rows, DashboardQuery{QueryID: q.QueryID, QueryPreview: truncateString(q.Query, 80),
+			rows = append(rows, DashboardQuery{QueryID: q.QueryID, QueryPreview: textutil.Truncate(q.Query, 80),
 				Calls: q.DeltaCalls, MeanExecTimeMs: q.MeanExecTime, TotalExecTimeMs: q.DeltaTotalTime})
 		}
 	} else {
 		for _, q := range lifetime {
-			rows = append(rows, DashboardQuery{QueryID: q.QueryID, QueryPreview: truncateString(q.Query, 80),
+			rows = append(rows, DashboardQuery{QueryID: q.QueryID, QueryPreview: textutil.Truncate(q.Query, 80),
 				Calls: q.Calls, MeanExecTimeMs: q.MeanExecTime, TotalExecTimeMs: q.TotalExecTime})
 		}
 	}

@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"errors"
 	"strconv"
 	"time"
 
@@ -31,17 +30,7 @@ func Metrics() echo.MiddlewareFunc {
 			}
 			method := c.Request().Method
 
-			status := c.Response().Status
-			if err != nil {
-				// The error handler has not run yet, so derive the status the way
-				// Echo will: an HTTPError carries its own code, anything else is a 500.
-				var he *echo.HTTPError
-				if errors.As(err, &he) {
-					status = he.Code
-				} else {
-					status = 500
-				}
-			}
+			status := responseStatus(c, err)
 
 			metrics.HTTPRequestDuration.WithLabelValues(method, path).Observe(time.Since(start).Seconds())
 			metrics.HTTPRequestsTotal.WithLabelValues(method, path, strconv.Itoa(status)).Inc()

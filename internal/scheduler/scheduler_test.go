@@ -541,6 +541,8 @@ type mockCollector struct {
 	interval     time.Duration
 	collectCount atomic.Int64
 	shouldFail   bool
+	// block, when set, runs inside Collect.
+	block func(ctx context.Context) error
 }
 
 func (m *mockCollector) Name() string {
@@ -553,6 +555,9 @@ func (m *mockCollector) Interval() time.Duration {
 
 func (m *mockCollector) Collect(ctx context.Context, snapshotID int64) error {
 	m.collectCount.Add(1)
+	if m.block != nil {
+		return m.block(ctx)
+	}
 	if m.shouldFail {
 		return context.DeadlineExceeded
 	}
@@ -561,6 +566,14 @@ func (m *mockCollector) Collect(ctx context.Context, snapshotID int64) error {
 
 // Test helper to create a scheduler with mocks
 func createTestScheduler(t *testing.T) (*scheduler.Scheduler, *mockStorage) {
+	t.Helper()
+	return createTestSchedulerWith(t, &mockCollector{
+		name:     "test_collector",
+		interval: 100 * time.Millisecond, // short, for testing
+	})
+}
+
+func createTestSchedulerWith(t *testing.T, coll *mockCollector) (*scheduler.Scheduler, *mockStorage) {
 	t.Helper()
 
 	storage := newMockStorage()
@@ -574,11 +587,7 @@ func createTestScheduler(t *testing.T) (*scheduler.Scheduler, *mockStorage) {
 		Logger:     logger,
 	})
 
-	// Add a mock collector with a short interval for testing
-	coord.RegisterCollector(&mockCollector{
-		name:     "test_collector",
-		interval: 100 * time.Millisecond,
-	})
+	coord.RegisterCollector(coll)
 
 	analyzerInst := analyzer.NewMainAnalyzer(storage, nil)
 	suggesterInst := suggester.NewSuggester(storage, nil, logger)
@@ -1170,5 +1179,69 @@ func TestScheduler_RestartAfterStop(t *testing.T) {
 	// Note: Snapshots may be reused within 1-minute window, so count might not increase
 	if storage.snapshotCount() < 1 {
 		t.Errorf("Expected at least 1 snapshot after restart, got %d", storage.snapshotCount())
+	}
+}
+
+// The request that asked for a manual snapshot ends when the browser
+// disconnects; the snapshot must finish anyway.
+func TestScheduler_TriggerSnapshot_SurvivesCallerCancel(t *testing.T) {
+	ctx, disconnect := context.WithCancel(context.Background())
+	coll := &mockCollector{name: "slow", interval: time.Hour, block: func(collectCtx context.Context) error {
+		disconnect()
+		select {
+		case <-collectCtx.Done():
+			return collectCtx.Err()
+		case <-time.After(100 * time.Millisecond):
+			return nil
+		}
+	}}
+	sched, _ := createTestSchedulerWith(t, coll)
+
+	result, err := sched.TriggerSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("TriggerSnapshot() error = %v", err)
+	}
+	if result.CollectionResult.HasErrors() || result.AnalysisError != "" || result.AnalysisResult == nil {
+		t.Errorf("snapshot did not finish: collection errors %v, analysis error %q",
+			result.CollectionResult.Errors, result.AnalysisError)
+	}
+}
+
+func TestScheduler_TriggerSnapshot_EndsWithScheduler(t *testing.T) {
+	type manualKey struct{}
+	started := make(chan struct{})
+	coll := &mockCollector{name: "stuck", interval: time.Hour, block: func(ctx context.Context) error {
+		if ctx.Value(manualKey{}) == nil {
+			return nil // a scheduled run
+		}
+		close(started)
+		<-ctx.Done()
+		return ctx.Err()
+	}}
+	sched, _ := createTestSchedulerWith(t, coll)
+	runCtx, shutdown := context.WithCancel(context.Background())
+	defer shutdown()
+	if err := sched.Start(runCtx); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			// A scheduled run may be in progress just after the start.
+			_, err := sched.TriggerSnapshot(context.WithValue(context.Background(), manualKey{}, true))
+			if !errors.Is(err, collector.ErrCollectionInProgress) {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	<-started
+	shutdown()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("manual snapshot kept running after the scheduler stopped")
 	}
 }

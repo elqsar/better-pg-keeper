@@ -1,8 +1,13 @@
 package middleware
 
 import (
+	"bytes"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/labstack/echo/v4"
@@ -173,5 +178,41 @@ func TestCrossOriginProtection(t *testing.T) {
 				t.Errorf("status = %d, want %d (body: %s)", rec.Code, tt.wantStatus, rec.Body.String())
 			}
 		})
+	}
+}
+
+// Handlers that return an error have not written a response yet when the logger
+// runs, so the status must come from the error.
+func TestRequestLoggerStatus(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	e := echo.New()
+	e.Use(RequestLoggerWithConfig(true))
+	e.GET("/ok", func(c echo.Context) error { return c.String(http.StatusOK, "ok") })
+	e.GET("/written", func(c echo.Context) error { return c.String(http.StatusBadRequest, "bad") })
+	e.GET("/plain", func(echo.Context) error { return errors.New("boom") })
+	e.GET("/conflict", func(echo.Context) error { return echo.NewHTTPError(http.StatusConflict, "busy") })
+	e.GET("/after", func(c echo.Context) error {
+		_ = c.String(http.StatusOK, "partial")
+		return errors.New("failed after responding")
+	})
+
+	for _, tt := range []struct{ path, want string }{
+		{"/ok", "level=INFO msg=\"http request\" method=GET path=/ok status=200"},
+		{"/written", "level=WARN msg=\"http request\" method=GET path=/written status=400"},
+		{"/plain", "level=ERROR msg=\"http request\" method=GET path=/plain status=500"},
+		{"/conflict", "level=WARN msg=\"http request\" method=GET path=/conflict status=409"},
+		{"/missing", "level=WARN msg=\"http request\" method=GET path=/missing status=404"},
+		{"/after", "level=INFO msg=\"http request\" method=GET path=/after status=200"},
+	} {
+		buf.Reset()
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.path, nil))
+		if !strings.Contains(buf.String(), tt.want) || !strings.Contains(tt.want, strconv.Itoa(rec.Code)) {
+			t.Errorf("%s: responded %d, logged %s", tt.path, rec.Code, buf.String())
+		}
 	}
 }
