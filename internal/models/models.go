@@ -154,9 +154,23 @@ type IndexStat struct {
 	// BacksForeignKey is set when the index's leading columns match a foreign
 	// key on its table, so dropping it would slow down FK checks.
 	BacksForeignKey bool `json:"backs_foreign_key"`
+	// IsExclusion is set when the index enforces an exclusion constraint.
+	IsExclusion bool `json:"is_exclusion"`
+	// IsPartitioned is set for a top-level index on a partitioned table. It has
+	// no storage of its own: scans and size are summed over its partitions.
+	IsPartitioned bool `json:"is_partitioned"`
+	// ParentIndex names the partitioned index this one is attached to, if any.
+	ParentIndex string `json:"parent_index,omitempty"`
 	// StatsSince is the earliest time idx_scan is known to have been counting
 	// from: the database's stats_reset, or server start when it was never reset.
 	StatsSince *time.Time `json:"stats_since,omitempty"`
+}
+
+// Droppable reports whether DROP INDEX on this index can work without breaking
+// a constraint. PostgreSQL refuses it for indexes that enforce a constraint and
+// for partitions of a partitioned index, which can only be dropped as a whole.
+func (s *IndexStat) Droppable() bool {
+	return !s.IsPrimary && !s.IsUnique && !s.IsExclusion && s.ParentIndex == ""
 }
 
 // Suggestion represents a generated recommendation.

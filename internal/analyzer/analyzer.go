@@ -216,6 +216,9 @@ type IndexIssue struct {
 	// ExactDuplicate distinguishes an identical index from one whose columns are
 	// a leading prefix of the retained index.
 	ExactDuplicate bool `json:"exact_duplicate,omitempty"`
+	// IsPartitioned is set for an index on a partitioned table; scans and size
+	// then cover all partitions, and it cannot be dropped concurrently.
+	IsPartitioned bool `json:"is_partitioned,omitempty"`
 	// StatsWindow is how long idx_scan has been counting when the index was
 	// judged unused.
 	StatsWindow time.Duration `json:"stats_window_ns,omitempty"`

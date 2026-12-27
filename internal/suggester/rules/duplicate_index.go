@@ -85,8 +85,7 @@ func (r *DuplicateIndexRule) Evaluate(ctx context.Context, analysis *analyzer.An
 			desc.WriteString("Dropping the candidate is usually safe: queries that used it will use the retained index instead. ")
 			desc.WriteString("That index is wider, so those queries may read slightly more pages. Check the most frequent queries on this table afterwards.\n\n")
 		}
-		desc.WriteString("`DROP INDEX CONCURRENTLY` does not block reads or writes, but cannot run inside a transaction block:\n")
-		fmt.Fprintf(&desc, "```sql\nDROP INDEX CONCURRENTLY %s;\n```\n", quoteQualified(issue.SchemaName, issue.IndexName))
+		desc.WriteString(dropIndexAdvice(issue))
 
 		suggestions = append(suggestions, suggester.Suggestion{
 			RuleID:       r.ID(),
@@ -107,6 +106,7 @@ func (r *DuplicateIndexRule) Evaluate(ctx context.Context, analysis *analyzer.An
 				"exact_duplicate":       issue.ExactDuplicate,
 				"index_def":             issue.IndexDef,
 				"duplicate_of_def":      issue.DuplicateOfDef,
+				"partitioned":           issue.IsPartitioned,
 			},
 		})
 	}

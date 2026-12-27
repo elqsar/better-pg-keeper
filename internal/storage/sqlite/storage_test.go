@@ -526,6 +526,9 @@ func TestIndexStatsOperations(t *testing.T) {
 				IncludeColumns:  "1",
 				Predicate:       "(email IS NOT NULL)",
 				BacksForeignKey: true,
+				IsExclusion:     true,
+				IsPartitioned:   true,
+				ParentIndex:     "parent_idx",
 				StatsSince:      &statsSince,
 			},
 		}
@@ -548,7 +551,8 @@ func TestIndexStatsOperations(t *testing.T) {
 		want := stats[1]
 		if got.AccessMethod != want.AccessMethod || got.IndexDef != want.IndexDef ||
 			got.KeyColumns != want.KeyColumns || got.IncludeColumns != want.IncludeColumns ||
-			got.Predicate != want.Predicate || got.BacksForeignKey != want.BacksForeignKey {
+			got.Predicate != want.Predicate || got.BacksForeignKey != want.BacksForeignKey ||
+			!got.IsExclusion || !got.IsPartitioned || got.ParentIndex != want.ParentIndex {
 			t.Errorf("index structure not round-tripped: got %+v", got)
 		}
 		if got.StatsSince == nil || !got.StatsSince.Equal(statsSince) {
@@ -1236,6 +1240,9 @@ func TestCurrentIndexStatsMigration024Fields(t *testing.T) {
 		Expressions:     "",
 		Predicate:       "(status <> 'archived')",
 		BacksForeignKey: true,
+		IsExclusion:     true,
+		IsPartitioned:   true,
+		ParentIndex:     "parent_idx",
 		StatsSince:      &statsSince,
 	}
 
@@ -1253,6 +1260,7 @@ func TestCurrentIndexStatsMigration024Fields(t *testing.T) {
 	if g.AccessMethod != want.AccessMethod || g.IndexDef != want.IndexDef ||
 		g.KeyColumns != want.KeyColumns || g.IncludeColumns != want.IncludeColumns ||
 		g.Predicate != want.Predicate || !g.BacksForeignKey ||
+		!g.IsExclusion || !g.IsPartitioned || g.ParentIndex != want.ParentIndex ||
 		g.StatsSince == nil || !g.StatsSince.Equal(statsSince) {
 		t.Fatalf("GetCurrentIndexStats() = %+v, want %+v", g, want)
 	}

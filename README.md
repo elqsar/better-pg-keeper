@@ -479,7 +479,7 @@ PGAnalyzer detects the following issues:
 | Rule | Description | Severity |
 |------|-------------|----------|
 | slow_query | Mean execution time over the last `slow_query_window` (default 24h) exceeds threshold | Warning/Critical |
-| unused_index | No scans for at least `unused_index_days`; skips PK/unique and foreign-key indexes | Info/Warning |
+| unused_index | No scans for at least `unused_index_days`; skips constraint and foreign-key indexes; partitioned indexes are judged across all partitions | Info/Warning |
 | duplicate_index | Index identical to, or a leading prefix of, another index on the same table | Info/Warning |
 | missing_index | High sequential scan ratio on large tables with no concrete index proposal; explains why busy queries' scans got none | Info/Warning |
 | index_recommendation | Index proposed from the plans of busy queries that read a large table sequentially, with DDL, size estimate and rollback | Info/Warning |

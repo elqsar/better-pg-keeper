@@ -75,14 +75,15 @@ func (a *IndexAnalyzer) Analyze(ctx context.Context, snapshotID int64) ([]IndexI
 // is only reported when idx_scan has been counting for at least UnusedIndexDays.
 // Right after a stats reset or restart every index reads zero, and an unknown
 // window proves nothing. Indexes that enforce constraints or serve foreign-key
-// lookups are skipped, since zero scans does not make them unnecessary.
+// lookups are skipped, since zero scans does not make them unnecessary. An index
+// on one partition cannot be dropped alone, so the partitioned index is judged
+// instead, by the scans on all partitions.
 func (a *IndexAnalyzer) detectUnusedIndexes(stats []models.IndexStat, asOf time.Time) []IndexIssue {
 	var issues []IndexIssue
 	minWindow := time.Duration(a.config.UnusedIndexDays) * 24 * time.Hour
 
 	for _, stat := range stats {
-		// Skip primary keys and unique indexes - they serve constraint purposes
-		if stat.IsPrimary || stat.IsUnique {
+		if !stat.Droppable() {
 			continue
 		}
 
@@ -132,6 +133,8 @@ func (a *IndexAnalyzer) detectUnusedIndexes(stats []models.IndexStat, asOf time.
 			SpaceSavings: stat.IndexSize,
 			IndexDef:     stat.IndexDef,
 			StatsWindow:  window,
+
+			IsPartitioned: stat.IsPartitioned,
 		})
 	}
 
@@ -144,9 +147,10 @@ func (a *IndexAnalyzer) detectUnusedIndexes(stats []models.IndexStat, asOf time.
 //
 // An index is redundant when another index has the same shape and its key columns
 // start with this index's key columns (a strict prefix only counts for btree,
-// which is the only method that can use a leading subset of its keys). Unique and
-// primary-key indexes are never reported, as they enforce constraints. Of two
-// identical non-unique indexes, only the less-scanned one is reported.
+// which is the only method that can use a leading subset of its keys). Indexes that
+// cannot be dropped, because they enforce a constraint or belong to a partitioned
+// index, are never reported. Of two identical indexes that both can be dropped,
+// only the less-scanned one is reported.
 func (a *IndexAnalyzer) detectDuplicateIndexes(stats []models.IndexStat) []IndexIssue {
 	var issues []IndexIssue
 
@@ -218,6 +222,7 @@ func (a *IndexAnalyzer) detectDuplicateIndexes(stats []models.IndexStat) []Index
 					IndexDef:           candidate.IndexDef,
 					DuplicateOfDef:     retained.IndexDef,
 					ExactDuplicate:     exact,
+					IsPartitioned:      candidate.IsPartitioned,
 				})
 				break
 			}
@@ -230,7 +235,7 @@ func (a *IndexAnalyzer) detectDuplicateIndexes(stats []models.IndexStat) []Index
 // redundantWith reports whether candidate can be dropped because retained serves
 // every lookup it does, and whether the two are identical.
 func redundantWith(candidate, retained models.IndexStat) (exact, ok bool) {
-	if candidate.IsPrimary || candidate.IsUnique {
+	if !candidate.Droppable() {
 		return false, false
 	}
 	if candidate.AccessMethod != retained.AccessMethod ||
@@ -271,8 +276,8 @@ func redundantWith(candidate, retained models.IndexStat) (exact, ok bool) {
 	}
 
 	exact = sameKeys && sameColumnSet(candidate.IncludeColumns, retained.IncludeColumns)
-	if exact && !retained.IsUnique && !retained.IsPrimary {
-		// Two identical plain indexes: keep the more-scanned one, breaking ties
+	if exact && retained.Droppable() {
+		// Either of the two could go: keep the more-scanned one, breaking ties
 		// by name so exactly one of the pair is reported.
 		if candidate.IdxScan > retained.IdxScan ||
 			(candidate.IdxScan == retained.IdxScan && candidate.IndexRelName < retained.IndexRelName) {

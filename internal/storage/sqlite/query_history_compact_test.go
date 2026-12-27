@@ -153,8 +153,10 @@ func TestCompactHistoryMigrationKeepsExistingRows(t *testing.T) {
 
 	// Rolling back restores the old layout, with the text in every row.
 	addHistory(t, storage, inst, at, models.QueryStat{QueryID: 1, Query: "SELECT 1", Calls: 1})
-	if err := Rollback(ctx, storage.writeDB); err != nil {
-		t.Fatal(err)
+	for count(t, storage, `SELECT count(*) FROM _migrations WHERE version >= 25`) > 0 {
+		if err := Rollback(ctx, storage.writeDB); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if n := count(t, storage, `SELECT count(*) FROM query_history WHERE query = 'SELECT 1'`); n != 1 {
 		t.Fatalf("rollback lost the query text")

@@ -525,6 +525,9 @@ type PageIndex struct {
 	IndexSize    int64
 	IsUnique     bool
 	IsPrimary    bool
+	IsExclusion  bool
+	// IsPartitioned marks an index whose figures cover all partitions.
+	IsPartitioned bool
 }
 
 // PageBloat represents table bloat info for the schema page.
@@ -627,6 +630,9 @@ func (h *PageHandler) Schema(c echo.Context) error {
 					IndexSize:    idx.IndexSize,
 					IsUnique:     idx.IsUnique,
 					IsPrimary:    idx.IsPrimary,
+					IsExclusion:  idx.IsExclusion,
+
+					IsPartitioned: idx.IsPartitioned,
 				})
 			}
 		}

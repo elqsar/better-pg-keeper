@@ -262,13 +262,38 @@ func (c *PgxClient) GetStatTables(ctx context.Context) ([]models.TableStat, erro
 	return stats, nil
 }
 
-// GetStatIndexes retrieves index statistics from pg_stat_user_indexes.
+// GetStatIndexes retrieves index statistics from pg_stat_user_indexes, plus one
+// entry for each top-level partitioned index, which that view leaves out.
 func (c *PgxClient) GetStatIndexes(ctx context.Context) ([]models.IndexStat, error) {
 	if c.pool == nil {
 		return nil, fmt.Errorf("postgres: not connected")
 	}
 
 	query := `
+		WITH stats AS (
+			SELECT indexrelid, schemaname, relname, indexrelname,
+				idx_scan, idx_tup_read, idx_tup_fetch,
+				pg_relation_size(indexrelid) AS index_size
+			FROM pg_stat_user_indexes
+			UNION ALL
+			-- A partitioned index has no storage or counters of its own, so sum
+			-- those of its partitions.
+			SELECT pc.oid, n.nspname, t.relname, pc.relname,
+				leaves.scans, leaves.tup_read, leaves.tup_fetch, leaves.size
+			FROM pg_class pc
+			JOIN pg_index pi ON pi.indexrelid = pc.oid
+			JOIN pg_class t ON t.oid = pi.indrelid
+			JOIN pg_namespace n ON n.oid = pc.relnamespace
+			CROSS JOIN LATERAL (
+				SELECT COALESCE(sum(pg_stat_get_numscans(p.relid)), 0)::bigint AS scans,
+					COALESCE(sum(pg_stat_get_tuples_returned(p.relid)), 0)::bigint AS tup_read,
+					COALESCE(sum(pg_stat_get_tuples_fetched(p.relid)), 0)::bigint AS tup_fetch,
+					COALESCE(sum(pg_relation_size(p.relid)), 0)::bigint AS size
+				FROM pg_partition_tree(pc.oid) p
+				WHERE p.isleaf
+			) leaves
+			WHERE pc.relkind = 'I' AND NOT pc.relispartition
+		)
 		SELECT
 			s.schemaname,
 			s.relname,
@@ -276,7 +301,7 @@ func (c *PgxClient) GetStatIndexes(ctx context.Context) ([]models.IndexStat, err
 			s.idx_scan,
 			s.idx_tup_read,
 			s.idx_tup_fetch,
-			pg_relation_size(s.indexrelid) as index_size,
+			s.index_size,
 			i.indisunique,
 			i.indisprimary,
 			am.amname,
@@ -311,11 +336,18 @@ func (c *PgxClient) GetStatIndexes(ctx context.Context) ([]models.IndexStat, err
 					AND cardinality(c.conkey) <= i.indnkeyatts
 					AND l.lead @> c.conkey AND l.lead <@ c.conkey
 			),
+			i.indisexclusion,
+			ic.relkind = 'I',
+			COALESCE((
+				SELECT parent.relname
+				FROM pg_inherits h JOIN pg_class parent ON parent.oid = h.inhparent
+				WHERE h.inhrelid = s.indexrelid
+			), ''),
 			-- A crash discards statistics along with stats_reset, so a NULL reset
 			-- time only guarantees counting since the server started.
 			(SELECT COALESCE(d.stats_reset, pg_postmaster_start_time())
 				FROM pg_stat_database d WHERE d.datname = current_database())
-		FROM pg_stat_user_indexes s
+		FROM stats s
 		JOIN pg_index i ON s.indexrelid = i.indexrelid
 		JOIN pg_class ic ON ic.oid = s.indexrelid
 		JOIN pg_am am ON am.oid = ic.relam
@@ -348,6 +380,9 @@ func (c *PgxClient) GetStatIndexes(ctx context.Context) ([]models.IndexStat, err
 			&s.Expressions,
 			&s.Predicate,
 			&s.BacksForeignKey,
+			&s.IsExclusion,
+			&s.IsPartitioned,
+			&s.ParentIndex,
 			&s.StatsSince,
 		)
 		if err != nil {

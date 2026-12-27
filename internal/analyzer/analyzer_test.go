@@ -678,6 +678,18 @@ func TestIndexAnalyzer_UnusedIndexGuards(t *testing.T) {
 			s.StatsSince = daysAgo(90)
 			s.BacksForeignKey = true
 		}, false, ""},
+		{"enforces an exclusion constraint", func(s *models.IndexStat) {
+			s.StatsSince = daysAgo(90)
+			s.IsExclusion = true
+		}, false, ""},
+		{"belongs to a partitioned index", func(s *models.IndexStat) {
+			s.StatsSince = daysAgo(90)
+			s.ParentIndex = "idx_parent"
+		}, false, ""},
+		{"partitioned index", func(s *models.IndexStat) {
+			s.StatsSince = daysAgo(90)
+			s.IsPartitioned = true
+		}, true, models.SeverityInfo},
 		{"large index is a warning, never critical", func(s *models.IndexStat) {
 			s.StatsSince = daysAgo(90)
 			s.IndexSize = 5 << 30
@@ -777,6 +789,8 @@ func TestRedundantWith(t *testing.T) {
 	withPred := func(s models.IndexStat, p string) models.IndexStat { s.Predicate = p; return s }
 	withAM := func(s models.IndexStat, am string) models.IndexStat { s.AccessMethod = am; return s }
 	unique := func(s models.IndexStat) models.IndexStat { s.IsUnique = true; return s }
+	exclusion := func(s models.IndexStat) models.IndexStat { s.IsExclusion = true; return s }
+	attached := func(s models.IndexStat) models.IndexStat { s.ParentIndex = "parent"; return s }
 
 	a := btreeIndex("a", "2:1978:0:0", 0)
 	ab := btreeIndex("ab", "2:1978:0:0 4:3127:0:0", 0)
@@ -795,6 +809,9 @@ func TestRedundantWith(t *testing.T) {
 		{"exact duplicate tie reports only one", btreeIndex("b", "2:1978:0:0", 0), btreeIndex("a", "2:1978:0:0", 0), true, true},
 		{"exact duplicate tie other direction", btreeIndex("a", "2:1978:0:0", 0), btreeIndex("b", "2:1978:0:0", 0), false, false},
 		{"unique candidate is kept", unique(a), ab, false, false},
+		{"exclusion constraint is kept", exclusion(a), ab, false, false},
+		{"index of a partitioned index is kept", attached(a), ab, false, false},
+		{"duplicate of an attached index goes even if scanned more", btreeIndex("x", "2:1978:0:0", 9), attached(btreeIndex("y", "2:1978:0:0", 1)), true, true},
 		{"plain duplicate of unique index", a, unique(btreeIndex("u", "2:1978:0:0", 0)), true, true},
 		{"different sort order", a, btreeIndex("desc", "2:1978:0:3", 0), false, false},
 		{"different opclass", a, btreeIndex("ops", "2:3128:0:0", 0), false, false},

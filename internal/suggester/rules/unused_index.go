@@ -51,7 +51,8 @@ func (r *UnusedIndexRule) Evaluate(ctx context.Context, analysis *analyzer.Analy
 			continue
 		}
 
-		// Skip primary keys and unique indexes (used for constraints)
+		// Skip primary keys and unique indexes (used for constraints). The
+		// analyzer already leaves out other indexes that can't be dropped.
 		if issue.IsPrimary || issue.IsUnique {
 			continue
 		}
@@ -64,6 +65,10 @@ func (r *UnusedIndexRule) Evaluate(ctx context.Context, analysis *analyzer.Analy
 		var desc strings.Builder
 		fmt.Fprintf(&desc, "Index `%s.%s.%s` has had 0 scans in the %d days PostgreSQL has been counting them.\n\n",
 			issue.SchemaName, issue.TableName, issue.IndexName, days)
+
+		if issue.IsPartitioned {
+			desc.WriteString("This is an index on a partitioned table: the scans and size cover all partitions.\n\n")
+		}
 
 		desc.WriteString("**Index Details:**\n")
 		fmt.Fprintf(&desc, "- Table: %s.%s\n", issue.SchemaName, issue.TableName)
@@ -80,8 +85,7 @@ func (r *UnusedIndexRule) Evaluate(ctx context.Context, analysis *analyzer.Analy
 		desc.WriteString("- Scans on read replicas are not visible here. If replicas serve reads, check `pg_stat_user_indexes` on each of them.\n")
 		desc.WriteString("- Consider rare jobs that run less often than the window above (quarterly reports, yearly archiving).\n")
 		desc.WriteString("- Save the definition above so the index can be recreated if something slows down.\n\n")
-		desc.WriteString("`DROP INDEX CONCURRENTLY` does not block reads or writes, but cannot run inside a transaction block:\n")
-		fmt.Fprintf(&desc, "```sql\nDROP INDEX CONCURRENTLY %s;\n```\n", quoteQualified(issue.SchemaName, issue.IndexName))
+		desc.WriteString(dropIndexAdvice(issue))
 
 		suggestions = append(suggestions, suggester.Suggestion{
 			RuleID:       r.ID(),
@@ -100,11 +104,26 @@ func (r *UnusedIndexRule) Evaluate(ctx context.Context, analysis *analyzer.Analy
 				"space_savings": issue.SpaceSavings,
 				"stats_days":    days,
 				"index_def":     issue.IndexDef,
+				"partitioned":   issue.IsPartitioned,
 			},
 		})
 	}
 
 	return suggestions, nil
+}
+
+// dropIndexAdvice explains how to drop the index. PostgreSQL cannot drop a
+// partitioned index concurrently.
+func dropIndexAdvice(issue analyzer.IndexIssue) string {
+	name := quoteQualified(issue.SchemaName, issue.IndexName)
+	if issue.IsPartitioned {
+		return "Dropping it also drops the matching index on every partition. PostgreSQL cannot do this concurrently: " +
+			"it briefly blocks all reads and writes on the table and its partitions. " +
+			"The timeout makes it give up instead of queueing behind long transactions; if that happens, retry at a quieter time:\n" +
+			fmt.Sprintf("```sql\nSET lock_timeout = '2s';\nDROP INDEX %s;\nRESET lock_timeout;\n```\n", name)
+	}
+	return "`DROP INDEX CONCURRENTLY` does not block reads or writes, but cannot run inside a transaction block:\n" +
+		fmt.Sprintf("```sql\nDROP INDEX CONCURRENTLY %s;\n```\n", name)
 }
 
 // quoteQualified renders schema.name with each part quoted as an identifier, so

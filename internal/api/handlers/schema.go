@@ -70,6 +70,10 @@ type IndexResponse struct {
 	Size      int64  `json:"size"`
 	IsUnique  bool   `json:"is_unique"`
 	IsPrimary bool   `json:"is_primary"`
+	// IsPartitioned marks an index on a partitioned table, whose scans and size
+	// repeat those of its partitions. ParentIndex names that index on each.
+	IsPartitioned bool   `json:"is_partitioned"`
+	ParentIndex   string `json:"parent_index,omitempty"`
 }
 
 // IndexesResponse represents the indexes list response.
@@ -326,5 +330,8 @@ func indexStatToResponse(stat models.IndexStat) IndexResponse {
 		Size:      stat.IndexSize,
 		IsUnique:  stat.IsUnique,
 		IsPrimary: stat.IsPrimary,
+
+		IsPartitioned: stat.IsPartitioned,
+		ParentIndex:   stat.ParentIndex,
 	}
 }

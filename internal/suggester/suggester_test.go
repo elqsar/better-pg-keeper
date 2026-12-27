@@ -1111,6 +1111,29 @@ func TestSlowQueryRule_DescribesWindow(t *testing.T) {
 	}
 }
 
+// PostgreSQL rejects DROP INDEX CONCURRENTLY on a partitioned index.
+func TestIndexRules_PartitionedIndexDrop(t *testing.T) {
+	analysis := &analyzer.AnalysisResult{
+		Coverage: analyzer.FullCoverage(),
+		IndexIssues: []analyzer.IndexIssue{
+			{SchemaName: "public", TableName: "events", IndexName: "events_a", IssueType: analyzer.IndexIssueUnused, IsPartitioned: true},
+			{SchemaName: "public", TableName: "events", IndexName: "events_b", IssueType: analyzer.IndexIssueDuplicate, DuplicateOf: "events_c", IsPartitioned: true},
+		},
+	}
+	for _, rule := range []suggester.Rule{
+		rules.NewUnusedIndexRule(suggester.DefaultConfig()), rules.NewDuplicateIndexRule(suggester.DefaultConfig()),
+	} {
+		got, err := rule.Evaluate(context.Background(), analysis)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("%s: Evaluate() = %v, %v", rule.ID(), got, err)
+		}
+		desc := got[0].Description
+		if strings.Contains(desc, "CONCURRENTLY") || !strings.Contains(desc, `DROP INDEX "public"."events_`) || !strings.Contains(desc, "lock_timeout") {
+			t.Errorf("%s: wrong drop advice for a partitioned index:\n%s", rule.ID(), desc)
+		}
+	}
+}
+
 func TestUnusedIndexRule_Description(t *testing.T) {
 	rule := rules.NewUnusedIndexRule(suggester.DefaultConfig())
 	analysis := &analyzer.AnalysisResult{

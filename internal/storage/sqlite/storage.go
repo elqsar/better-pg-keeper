@@ -871,8 +871,8 @@ func (s *SQLiteStorage) SaveIndexStats(ctx context.Context, snapshotID int64, st
 			snapshot_id, schemaname, relname, indexrelname, idx_scan,
 			idx_tup_read, idx_tup_fetch, index_size, is_unique, is_primary,
 			access_method, index_def, key_columns, include_columns, expressions,
-			predicate, backs_foreign_key, stats_since
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			predicate, backs_foreign_key, stats_since, is_exclusion, is_partitioned, parent_index
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`)
 	if err != nil {
 		return fmt.Errorf("preparing statement: %w", err)
@@ -886,6 +886,7 @@ func (s *SQLiteStorage) SaveIndexStats(ctx context.Context, snapshotID int64, st
 			stat.IsUnique, stat.IsPrimary,
 			stat.AccessMethod, stat.IndexDef, stat.KeyColumns, stat.IncludeColumns,
 			stat.Expressions, stat.Predicate, stat.BacksForeignKey, utcTimePtr(stat.StatsSince),
+			stat.IsExclusion, stat.IsPartitioned, stat.ParentIndex,
 		)
 		if err != nil {
 			return fmt.Errorf("inserting index stat: %w", err)
@@ -901,7 +902,7 @@ func (s *SQLiteStorage) GetIndexStats(ctx context.Context, snapshotID int64) ([]
 		SELECT id, snapshot_id, schemaname, relname, indexrelname, idx_scan,
 			idx_tup_read, idx_tup_fetch, index_size, is_unique, is_primary,
 			access_method, index_def, key_columns, include_columns, expressions,
-			predicate, backs_foreign_key, stats_since
+			predicate, backs_foreign_key, stats_since, is_exclusion, is_partitioned, parent_index
 		FROM index_stats
 		WHERE snapshot_id = ?
 		ORDER BY index_size DESC
@@ -920,6 +921,7 @@ func (s *SQLiteStorage) GetIndexStats(ctx context.Context, snapshotID int64) ([]
 			&stat.IndexSize, &stat.IsUnique, &stat.IsPrimary,
 			&stat.AccessMethod, &stat.IndexDef, &stat.KeyColumns, &stat.IncludeColumns,
 			&stat.Expressions, &stat.Predicate, &stat.BacksForeignKey, &stat.StatsSince,
+			&stat.IsExclusion, &stat.IsPartitioned, &stat.ParentIndex,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scanning index stat: %w", err)
@@ -2263,8 +2265,9 @@ func (s *SQLiteStorage) SaveCurrentIndexStats(ctx context.Context, instanceID in
 			instance_id, schemaname, relname, indexrelname, idx_scan,
 			idx_tup_read, idx_tup_fetch, index_size, is_unique, is_primary,
 			access_method, index_def, key_columns, include_columns, expressions,
-			predicate, backs_foreign_key, stats_since, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			predicate, backs_foreign_key, stats_since, is_exclusion, is_partitioned, parent_index,
+			updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(instance_id, schemaname, relname, indexrelname) DO UPDATE SET
 			idx_scan = excluded.idx_scan,
 			idx_tup_read = excluded.idx_tup_read,
@@ -2280,6 +2283,9 @@ func (s *SQLiteStorage) SaveCurrentIndexStats(ctx context.Context, instanceID in
 			predicate = excluded.predicate,
 			backs_foreign_key = excluded.backs_foreign_key,
 			stats_since = excluded.stats_since,
+			is_exclusion = excluded.is_exclusion,
+			is_partitioned = excluded.is_partitioned,
+			parent_index = excluded.parent_index,
 			updated_at = excluded.updated_at
 	`)
 	if err != nil {
@@ -2294,6 +2300,7 @@ func (s *SQLiteStorage) SaveCurrentIndexStats(ctx context.Context, instanceID in
 			stat.IsUnique, stat.IsPrimary,
 			stat.AccessMethod, stat.IndexDef, stat.KeyColumns, stat.IncludeColumns,
 			stat.Expressions, stat.Predicate, stat.BacksForeignKey, utcTimePtr(stat.StatsSince),
+			stat.IsExclusion, stat.IsPartitioned, stat.ParentIndex,
 			batchTime,
 		)
 		if err != nil {
@@ -2318,7 +2325,7 @@ func (s *SQLiteStorage) GetCurrentIndexStats(ctx context.Context, instanceID int
 		SELECT instance_id, schemaname, relname, indexrelname, idx_scan,
 			idx_tup_read, idx_tup_fetch, index_size, is_unique, is_primary,
 			access_method, index_def, key_columns, include_columns, expressions,
-			predicate, backs_foreign_key, stats_since
+			predicate, backs_foreign_key, stats_since, is_exclusion, is_partitioned, parent_index
 		FROM current_index_stats
 		WHERE instance_id = ?
 		ORDER BY index_size DESC
@@ -2337,6 +2344,7 @@ func (s *SQLiteStorage) GetCurrentIndexStats(ctx context.Context, instanceID int
 			&stat.IndexSize, &stat.IsUnique, &stat.IsPrimary,
 			&stat.AccessMethod, &stat.IndexDef, &stat.KeyColumns, &stat.IncludeColumns,
 			&stat.Expressions, &stat.Predicate, &stat.BacksForeignKey, &stat.StatsSince,
+			&stat.IsExclusion, &stat.IsPartitioned, &stat.ParentIndex,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scanning index stat: %w", err)

@@ -128,7 +128,7 @@
                             <tbody class="divide-y divide-gray-100">
                                 {{range .Indexes}}
                                 <tr>
-                                    <td><span class="font-medium text-gray-900">{{.IndexRelName}}</span></td>
+                                    <td><span class="font-medium text-gray-900">{{.IndexRelName}}</span>{{if .IsPartitioned}} <span class="badge-gray" title="Scans and size cover all partitions">all partitions</span>{{end}}</td>
                                     <td class="text-gray-500 font-mono text-sm">{{.SchemaName}}.{{.RelName}}</td>
                                     <td class="text-right tabular-nums">{{formatNumber .IdxScan}}</td>
                                     <td class="text-right tabular-nums">{{formatBytes .IndexSize}}</td>
@@ -142,7 +142,7 @@
                                         {{end}}
                                     </td>
                                     <td class="text-center">
-                                        {{if and (eq .IdxScan 0) (not .IsPrimary) (not .IsUnique)}}
+                                        {{if and (eq .IdxScan 0) (not .IsPrimary) (not .IsUnique) (not .IsExclusion)}}
                                         <span class="badge-warning">Unused</span>
                                         {{else}}
                                         <span class="text-gray-400 text-sm">Active</span>
