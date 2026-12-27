@@ -19,7 +19,7 @@ A PostgreSQL performance analyzer that collects query statistics, detects perfor
 
 ## Prerequisites
 
-- Go 1.25 or later (see `go.mod`)
+- Go 1.26 or later (see `go.mod`)
 - PostgreSQL 14+ with `pg_stat_statements` extension enabled
 
   PGAnalyzer refuses to start against anything older. If the cluster was upgraded
@@ -130,7 +130,7 @@ go build -o pganalyzer ./cmd/pganalyzer
 ./pganalyzer
 ```
 
-#### Using a container (podman)
+#### Using a container (Docker)
 
 ```bash
 # Build image
@@ -233,7 +233,8 @@ The measurement source and time appear beside each result. Ordinary `VACUUM`
 usually makes dead-tuple space reusable inside the table; it normally does not
 return it to the operating system. Index and TOAST internals are not measured
 by this feature. The existing `bloat_percent` API field keeps its historical
-meaning: estimated dead rows divided by estimated live rows. New nullable
+meaning: estimated dead rows divided by estimated live rows (100 when only dead
+rows are left). New nullable
 space fields distinguish physical heap measurements from that ratio.
 
 ## Notifications
@@ -377,6 +378,9 @@ task test:coverage
 # Run linter
 task lint
 
+# Check dependencies for known vulnerabilities
+task vuln
+
 # Format code
 task fmt
 
@@ -407,7 +411,7 @@ task css:watch
 ### Running Integration Tests
 
 The simplest way is `task test:integration:pg`, which starts a throwaway PostgreSQL
-container with podman (`pg_stat_statements` preloaded, hypopg installed, and the
+container with Docker (`pg_stat_statements` preloaded, hypopg installed, and the
 settings the tests look for), runs the suite and removes the container:
 
 ```bash

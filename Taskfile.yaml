@@ -101,7 +101,13 @@ tasks:
   lint:
     desc: Run linters
     cmds:
-      - golangci-lint run ./...
+      - golangci-lint run --build-tags integration ./...
+
+  vuln:
+    desc: Check dependencies for known vulnerabilities
+    cmds:
+      # Keep in step with .github/workflows/ci.yml.
+      - go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   fmt:
     desc: Format code
@@ -128,9 +134,9 @@ tasks:
       - echo "Build Date:" {{.BUILD_DATE}}
 
   image:build:
-    desc: Build the container image with podman
+    desc: Build the container image with Docker
     cmds:
-      - podman build
+      - docker build
           --build-arg VERSION={{.VERSION}}
           --build-arg COMMIT={{.COMMIT}}
           --build-arg BUILD_DATE={{.BUILD_DATE}}
@@ -138,9 +144,9 @@ tasks:
           -t {{.BINARY_NAME}}:latest .
 
   image:run:
-    desc: Run the container image with podman (standalone)
+    desc: Run the container image with Docker (standalone)
     cmds:
-      - podman run --rm -p 8080:8080
+      - docker run --rm -p 8080:8080
           -v $(pwd)/data:/app/data
           -v $(pwd)/configs/config.yaml:/app/configs/config.yaml:ro
           {{.BINARY_NAME}}:{{.VERSION}}
@@ -148,38 +154,38 @@ tasks:
   compose:up:
     desc: Start all compose services (pganalyzer + postgres)
     cmds:
-      - podman-compose --profile full up -d
+      - docker compose --profile full up -d
 
   compose:up:standalone:
     desc: Start pganalyzer only (connects to external postgres)
     cmds:
-      - podman-compose --profile standalone up -d
+      - docker compose --profile standalone up -d
 
   compose:up:postgres:
     desc: Start only PostgreSQL for development
     cmds:
-      - podman-compose --profile postgres-only up -d
+      - docker compose --profile postgres-only up -d
 
   compose:down:
     desc: Stop all compose services
     cmds:
-      - podman-compose --profile full --profile standalone --profile postgres-only down
+      - docker compose --profile full --profile standalone --profile postgres-only down
 
   compose:logs:
     desc: View compose logs (task compose:logs -- service)
     cmds:
-      - podman-compose logs -f {{.CLI_ARGS}}
+      - docker compose logs -f {{.CLI_ARGS}}
 
   compose:clean:
     desc: Remove compose volumes and images
     cmds:
-      - podman-compose --profile full --profile standalone --profile postgres-only down -v
-      - podman rmi {{.BINARY_NAME}}:{{.VERSION}} {{.BINARY_NAME}}:latest 2>/dev/null || true
+      - docker compose --profile full --profile standalone --profile postgres-only down -v
+      - docker rmi {{.BINARY_NAME}}:{{.VERSION}} {{.BINARY_NAME}}:latest 2>/dev/null || true
 
   install:tools:
     desc: Install development tools
     cmds:
-      - go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
+      - go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
       - go install golang.org/x/tools/cmd/goimports@latest
 
   test:integration:
@@ -188,7 +194,7 @@ tasks:
       - go test -v -tags=integration ./tests/integration/...
 
   test:integration:pg:
-    desc: Run integration tests against a throwaway podman PostgreSQL (task test:integration:pg -- 14)
+    desc: Run integration tests against a throwaway PostgreSQL container (task test:integration:pg -- 14)
     cmds:
       - ./scripts/integration-pg.sh {{.CLI_ARGS}}
 

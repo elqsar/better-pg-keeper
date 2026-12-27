@@ -1,5 +1,7 @@
 # Build stage
-FROM golang:1.25-alpine AS builder
+# Runs on the build machine and cross-compiles, so no emulation is needed. Keep
+# the Go version in step with the toolchain in go.mod.
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 
 # Install build dependencies
 RUN apk add --no-cache git ca-certificates tzdata
@@ -21,13 +23,15 @@ ARG BUILD_DATE=unknown
 
 # Build the binary
 # CGO_ENABLED=0 for pure Go build (modernc.org/sqlite is pure Go)
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+# TARGETARCH is set by Docker to the architecture of the image being built
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
     -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildDate=${BUILD_DATE}" \
     -o pganalyzer \
     ./cmd/pganalyzer
 
 # Runtime stage
-FROM alpine:3.19
+FROM alpine:3.25
 
 # Install runtime dependencies
 RUN apk add --no-cache ca-certificates tzdata

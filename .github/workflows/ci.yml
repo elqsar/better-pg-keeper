@@ -36,8 +36,19 @@ jobs:
       - uses: golangci/golangci-lint-action@v9
         with:
           # Keep in step with install:tools in Taskfile.yaml.
-          version: v2.14.0
+          version: v2.16.0
           args: --build-tags integration
+
+  vuln:
+    name: Known vulnerabilities
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      # Keep in step with the vuln task in Taskfile.yaml.
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   css:
     name: CSS is up to date
@@ -68,5 +79,3 @@ jobs:
         with:
           go-version-file: go.mod
       - run: ./scripts/integration-pg.sh ${{ matrix.pg }}
-        env:
-          CONTAINER_ENGINE: docker

@@ -3,11 +3,11 @@
 # with the settings the tests check for (see the comments in tests/integration).
 #
 # Usage: scripts/integration-pg.sh [major-version]   (default 17)
-# CONTAINER_ENGINE picks podman (default) or docker, which CI uses.
+# CONTAINER_ENGINE picks docker (default) or a compatible engine.
 set -euo pipefail
 
 PG_VERSION="${1:-17}"
-ENGINE="${CONTAINER_ENGINE:-podman}"
+ENGINE="${CONTAINER_ENGINE:-docker}"
 NAME="pgk-ci-${PG_VERSION}"
 PORT="155${PG_VERSION}"
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"

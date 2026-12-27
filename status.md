@@ -490,8 +490,8 @@ Last updated: 2026-11-22. The autovacuum and space changes below are on branch `
 
 1. **Releases.**
    - Goreleaser for binaries and a changelog from tags.
-   - A multi-arch image (linux/amd64 and arm64): drop the hard-coded
-     `GOARCH=amd64` in `Dockerfile`. Registry not chosen yet.
+   - A multi-arch image (linux/amd64 and arm64). `Dockerfile` already builds
+     for either platform. Registry not chosen yet.
 2. **A Helm chart.**
 
 Deferred: **multi-database support** (a list of targets in config instead of
@@ -500,7 +500,7 @@ one instance per process, `cmd/pganalyzer/main.go:157`).
 ## Dev notes
 
 - Integration tests: `task test:integration:pg -- 14` (or `17`) runs the whole
-  suite against a throwaway podman container (`scripts/integration-pg.sh`).
+  suite against a throwaway Docker container (`scripts/integration-pg.sh`).
   To use your own server, set `POSTGRES_HOST`, `POSTGRES_PORT`,
   `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DATABASE` and run
   `go test -count=1 -tags=integration ./tests/integration/...`.
