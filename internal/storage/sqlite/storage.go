@@ -1537,14 +1537,17 @@ func (s *SQLiteStorage) ResolveSuggestion(ctx context.Context, id int64) error {
 	return nil
 }
 
-// PurgeOldSuggestions deletes resolved and dismissed suggestions older than the retention period.
+// PurgeOldSuggestions deletes suggestions resolved longer ago than the retention
+// period, and dismissed ones that were neither dismissed nor detected within it.
+// A dismissed suggestion that is still detected has to stay: without its row the
+// next analysis would report the issue as new.
 func (s *SQLiteStorage) PurgeOldSuggestions(ctx context.Context, retention time.Duration) (int64, error) {
 	cutoff := utcTime(time.Now().Add(-retention))
 
 	result, err := s.writeDB.ExecContext(ctx, `
 		DELETE FROM suggestions
-		WHERE status IN ('resolved', 'dismissed')
-			AND COALESCE(resolved_at, dismissed_at, last_seen_at) < ?
+		WHERE (status = 'resolved' AND COALESCE(resolved_at, last_seen_at) < ?1)
+			OR (status = 'dismissed' AND last_seen_at < ?1 AND COALESCE(dismissed_at, last_seen_at) < ?1)
 	`, cutoff)
 	if err != nil {
 		return 0, fmt.Errorf("purging old suggestions: %w", err)
