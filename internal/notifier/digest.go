@@ -147,7 +147,7 @@ func (n *Notifier) buildDigest(ctx context.Context, since, now time.Time) (Messa
 	}
 
 	if n.collection != nil {
-		d.LastCollection, _ = n.collection.CollectionStatus()
+		d.LastCollection = n.collection.CollectionStatus().LastSuccess
 	}
 
 	period := "Daily"

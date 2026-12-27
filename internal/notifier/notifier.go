@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,9 +37,7 @@ type Storage interface {
 
 // CollectionStatus reports whether collection is working.
 type CollectionStatus interface {
-	// CollectionStatus returns when a collection last fully succeeded (zero if
-	// never) and the latest collection error, if the latest one failed.
-	CollectionStatus() (lastSuccess time.Time, lastError string)
+	CollectionStatus() models.CollectionHealth
 }
 
 // Verifier checks whether a resolved suggestion made its queries faster.
@@ -78,7 +77,9 @@ type Notifier struct {
 	mu sync.Mutex // serialises ticks
 	// The collection alert lives in memory: after a restart, collection has to
 	// fail for a full CollectionStaleAfter again before alerting.
-	collectionAlerted   bool
+	// collectionAlerted holds the failing collectors the last alert covered, or
+	// collectionOutage; empty when collection is healthy.
+	collectionAlerted   []string
 	collectionAlertedAt time.Time
 }
 
@@ -389,44 +390,78 @@ func alertTitle(items []Item) string {
 	return strings.Join(parts, ", ")
 }
 
-// checkCollection alerts when no collection has succeeded for
-// CollectionStaleAfter, repeats every RenotifyAfter, and announces recovery.
+// collectionOutage stands for all collection in Notifier.collectionAlerted.
+const collectionOutage = "*"
+
+// checkCollection alerts when nothing has been collected for
+// CollectionStaleAfter, or when single collectors have kept failing for that
+// long while others work. It repeats every RenotifyAfter, alerts again when
+// another collector joins, and announces recovery.
 func (n *Notifier) checkCollection(ctx context.Context) error {
 	threshold := n.cfg.CollectionStaleAfter.Duration()
 	if n.collection == nil || threshold <= 0 {
 		return nil
 	}
 	now := n.now()
-	lastSuccess, lastErr := n.collection.CollectionStatus()
-	// Before the first success, measure from startup rather than from never.
-	since := lastSuccess
-	if since.Before(n.started) {
-		since = n.started
-	}
-	down := now.Sub(since)
+	failing, msg := n.collectionProblem(now, threshold)
 
-	if down >= threshold {
-		repeat := n.cfg.RenotifyAfter.Duration()
-		if n.collectionAlerted && (repeat <= 0 || now.Sub(n.collectionAlertedAt) < repeat) {
+	if len(failing) == 0 {
+		if len(n.collectionAlerted) == 0 {
 			return nil
 		}
-		detail := fmt.Sprintf("No successful collection for %s, so issues are not being detected.",
-			down.Round(time.Minute))
-		if lastErr != "" {
-			detail += " Last error: " + shortQuery(lastErr, 300)
-		}
-		if err := n.deliver(ctx, Message{Kind: KindHealth, Title: "⚠️ data collection is failing", Detail: detail, URL: n.link("/")}); err != nil {
-			return err
-		}
-		n.collectionAlerted, n.collectionAlertedAt = true, now
-		return nil
-	}
-
-	if n.collectionAlerted {
 		if err := n.deliver(ctx, Message{Kind: KindHealth, Title: "✅ data collection recovered", URL: n.link("/")}); err != nil {
 			return err
 		}
-		n.collectionAlerted = false
+		n.collectionAlerted = nil
+		return nil
 	}
+
+	covered := !slices.ContainsFunc(failing, func(name string) bool { return !slices.Contains(n.collectionAlerted, name) })
+	repeat := n.cfg.RenotifyAfter.Duration()
+	if covered && (repeat <= 0 || now.Sub(n.collectionAlertedAt) < repeat) {
+		// Forget collectors that recovered, so they alert if they fail again.
+		n.collectionAlerted = failing
+		return nil
+	}
+	if err := n.deliver(ctx, msg); err != nil {
+		return err
+	}
+	n.collectionAlerted, n.collectionAlertedAt = failing, now
 	return nil
+}
+
+// collectionProblem returns what has been failing for at least threshold, as
+// kept in collectionAlerted, and the alert describing it.
+func (n *Notifier) collectionProblem(now time.Time, threshold time.Duration) ([]string, Message) {
+	status := n.collection.CollectionStatus()
+	msg := Message{Kind: KindHealth, URL: n.link("/")}
+
+	// Before the first success, measure from startup rather than from never.
+	since := status.LastSuccess
+	if since.Before(n.started) {
+		since = n.started
+	}
+	if down := now.Sub(since); down >= threshold {
+		msg.Title = "⚠️ data collection is failing"
+		msg.Detail = fmt.Sprintf("No successful collection for %s, so issues are not being detected.", down.Round(time.Minute))
+		if status.LastError != "" {
+			msg.Detail += " Last error: " + shortQuery(status.LastError, 300)
+		}
+		return []string{collectionOutage}, msg
+	}
+
+	var names []string
+	var detail strings.Builder
+	detail.WriteString("Other data is still being collected, but issues that depend on these collectors may be missed or out of date:")
+	for _, f := range status.Failing {
+		failingFor := now.Sub(f.Since)
+		if failingFor < threshold {
+			continue
+		}
+		names = append(names, f.Name)
+		fmt.Fprintf(&detail, "\n• %s: failing for %s. Last error: %s", f.Name, failingFor.Round(time.Minute), shortQuery(f.Error, 300))
+	}
+	msg.Title = "⚠️ some data collection is failing: " + strings.Join(names, ", ")
+	msg.Detail = detail.String()
+	return names, msg
 }

@@ -12,10 +12,15 @@ import (
 	"github.com/elqsar/pganalyzer/internal/models"
 )
 
-const minMeasuredHeapBytes = 64 << 20
+const (
+	minMeasuredHeapBytes = 64 << 20
+	// heapMeasureTimeout bounds one pgstattuple_approx call.
+	heapMeasureTimeout = 5 * time.Second
+)
 
 // measureHeapSpace always provides a conservative, explicitly rough fallback.
-// pgstattuple_approx is budgeted to ten tables per hourly collector pass.
+// pgstattuple_approx is budgeted to ten tables per hourly collector pass, and to
+// as many as fit before ctx's deadline; the rest keep the fallback.
 func (c *PgxClient) measureHeapSpace(ctx context.Context, stats []models.BloatInfo) []models.BloatInfo {
 	now := time.Now().UTC()
 	for i := range stats {
@@ -37,6 +42,9 @@ func (c *PgxClient) measureHeapSpace(ctx context.Context, stats []models.BloatIn
 	}
 
 	for _, i := range selectHeapCandidates(stats) {
+		if !timeForHeap(ctx) {
+			break
+		}
 		heap, dead, free, measured, err := c.measureOneHeap(ctx, schema, stats[i].RelationOID)
 		if err != nil {
 			// A permission failure usually applies to every table. Keep the
@@ -53,6 +61,15 @@ func (c *PgxClient) measureHeapSpace(ctx context.Context, stats []models.BloatIn
 		stats[i].MeasuredAt = &measured
 	}
 	return stats
+}
+
+// timeForHeap reports whether one more heap can be measured before ctx ends.
+func timeForHeap(ctx context.Context) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) >= heapMeasureTimeout
 }
 
 func roughDeadTupleBytes(b models.BloatInfo) (int64, bool) {
@@ -109,7 +126,7 @@ func selectHeapCandidates(stats []models.BloatInfo) []int {
 }
 
 func (c *PgxClient) measureOneHeap(ctx context.Context, schema string, oid uint32) (int64, int64, int64, time.Time, error) {
-	measureCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	measureCtx, cancel := context.WithTimeout(ctx, heapMeasureTimeout)
 	defer cancel()
 	tx, err := c.pool.Begin(measureCtx)
 	if err != nil {

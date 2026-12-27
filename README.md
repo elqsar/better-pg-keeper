@@ -244,8 +244,9 @@ PGAnalyzer can post to Slack or any webhook, so nobody has to watch the dashboar
   a reminder every `renotify_after` while it stays active, and a resolved message
   once it has stayed gone for `resolve_grace`. Everything found in one analysis
   cycle arrives as a single message.
-- **Collection failures**: an alert when no collection has succeeded for
-  `collection_stale_after`, and a message when it recovers.
+- **Collection failures**: an alert when nothing has been collected for
+  `collection_stale_after`, or when single collectors keep failing that long (the
+  alert names them), and a message when it recovers.
 - **Digest** (weekly by default): active issues by severity, issues that
   appeared or were resolved in the period, and the queries that used the most
   database time. Resolved query issues show what the fix did (see below).

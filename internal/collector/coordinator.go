@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
 	"sync"
 	"time"
 
@@ -25,8 +26,36 @@ type Coordinator struct {
 	cycle          chan struct{} // Serializes complete collection cycles.
 	snapshotWindow time.Duration
 
-	// lastRun tracks the last execution time for each collector by name.
-	lastRun map[string]time.Time
+	// states tracks each collector's outcomes by name.
+	states map[string]*collectorState
+	// lastSuccess is the start of the latest cycle in which any collector succeeded.
+	lastSuccess time.Time
+}
+
+// firstRetryDelay is how soon a collector is retried after its first failure.
+// The delay doubles with each further failure, up to the collector's interval.
+const firstRetryDelay = 30 * time.Second
+
+// collectorState is what scheduling needs to know about one collector. Times
+// are cycle start times.
+type collectorState struct {
+	lastRun      time.Time // latest success; zero if never
+	lastAttempt  time.Time
+	failures     int // consecutive failures; 0 when healthy
+	failingSince time.Time
+	lastErr      string
+}
+
+// wait returns how long after which time the collector is due again.
+func (s *collectorState) wait(interval time.Duration) (since time.Time, wait time.Duration) {
+	if s.failures == 0 {
+		return s.lastRun, interval
+	}
+	wait = firstRetryDelay
+	for i := 1; i < s.failures && wait < interval; i++ {
+		wait *= 2
+	}
+	return s.lastAttempt, min(wait, interval)
 }
 
 // CoordinatorConfig holds configuration for creating a Coordinator.
@@ -59,7 +88,7 @@ func NewCoordinator(cfg CoordinatorConfig) *Coordinator {
 		storage:        cfg.Storage,
 		instanceID:     cfg.InstanceID,
 		logger:         logger,
-		lastRun:        make(map[string]time.Time),
+		states:         make(map[string]*collectorState),
 		cycle:          cycle,
 		snapshotWindow: window,
 	}
@@ -129,18 +158,75 @@ func (c *Coordinator) runCollector(ctx context.Context, collector Collector, sna
 		errorsMu.Lock()
 		result.Errors[collector.Name()] = err
 		errorsMu.Unlock()
-		return
+	}
+}
+
+// recordOutcomes updates the state of every collector attempted in a finished
+// cycle. It uses the cycle's start time, not its completion time, so collectors
+// running on the scheduler's MinInterval tick are not skipped every other tick.
+func (c *Coordinator) recordOutcomes(ctx context.Context, attempted []Collector, result *CollectionResult) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	state := func(name string) *collectorState {
+		st, ok := c.states[name]
+		if !ok {
+			st = &collectorState{}
+			c.states[name] = st
+		}
+		return st
 	}
 
-	// Record cycle start time (not completion time) on success so collectors
-	// running on the scheduler's MinInterval tick are not skipped every other tick.
-	ranAt := result.StartedAt
-	if ranAt.IsZero() {
-		ranAt = time.Now()
+	// A collector recovering when nothing at all succeeded since it began
+	// failing means the cause was shared, such as PostgreSQL being down. The
+	// others then start afresh instead of waiting out a delay earned during
+	// the outage.
+	for _, coll := range attempted {
+		st := state(coll.Name())
+		if result.Errors[coll.Name()] == nil && st.failures > 0 && c.lastSuccess.Before(st.failingSince) {
+			for _, other := range c.states {
+				other.failures, other.failingSince, other.lastErr = 0, time.Time{}, ""
+			}
+			break
+		}
 	}
-	c.mu.Lock()
-	c.lastRun[collector.Name()] = ranAt
-	c.mu.Unlock()
+
+	// Shutdown, or a manual trigger whose client went away, says nothing about
+	// whether a collector works. A timeout does.
+	cancelled := errors.Is(ctx.Err(), context.Canceled)
+	for _, coll := range attempted {
+		st := state(coll.Name())
+		err := result.Errors[coll.Name()]
+		if err == nil {
+			*st = collectorState{lastRun: result.StartedAt, lastAttempt: result.StartedAt}
+			c.lastSuccess = result.StartedAt
+			continue
+		}
+		if cancelled {
+			continue
+		}
+		if st.failures == 0 {
+			st.failingSince = result.StartedAt
+		}
+		st.failures++
+		st.lastAttempt = result.StartedAt
+		st.lastErr = err.Error()
+	}
+}
+
+// Health reports when collection last worked and which collectors are failing.
+func (c *Coordinator) Health() models.CollectionHealth {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	h := models.CollectionHealth{LastSuccess: c.lastSuccess}
+	for name, st := range c.states {
+		if st.failures > 0 {
+			h.Failing = append(h.Failing, models.CollectorFailure{Name: name, Since: st.failingSince, Error: st.lastErr})
+		}
+	}
+	sort.Slice(h.Failing, func(i, j int) bool { return h.Failing[i].Name < h.Failing[j].Name })
+	return h
 }
 
 // recordCollectorRun persists a collector's outcome for a snapshot. A bookkeeping
@@ -233,6 +319,7 @@ func (c *Coordinator) Collect(ctx context.Context) (*CollectionResult, error) {
 	}
 
 	wg.Wait()
+	c.recordOutcomes(ctx, dueCollectors, result)
 	result.FinishedAt = time.Now()
 
 	if result.HasErrors() {
@@ -247,23 +334,27 @@ func (c *Coordinator) Collect(ctx context.Context) (*CollectionResult, error) {
 }
 
 // getDueCollectors returns collectors that are due to run based on their intervals.
-// A collector is due if it has never run, or if its interval has elapsed since last run.
+// A collector is due if it has never been attempted, or if its interval has elapsed
+// since it last ran. After a failure it is retried sooner; see collectorState.wait.
 func (c *Coordinator) getDueCollectors(collectors []Collector, now time.Time) []Collector {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
 	var due []Collector
 	for _, coll := range collectors {
-		lastRun, hasRun := c.lastRun[coll.Name()]
-		interval := coll.Interval()
+		st := c.states[coll.Name()]
+		if st == nil {
+			st = &collectorState{}
+		}
+		since, wait := st.wait(coll.Interval())
 
-		// If never run, or interval has elapsed (allowing tiny ticker wakeup
-		// jitter), collector is due.
-		jitter := min(interval/100, 50*time.Millisecond)
-		if !hasRun || now.Sub(lastRun) >= interval-jitter {
+		// Allow for tiny ticker wakeup jitter. A collector that never ran has a
+		// zero time here and is always due.
+		jitter := min(wait/100, 50*time.Millisecond)
+		if now.Sub(since) >= wait-jitter {
 			due = append(due, coll)
-			c.logger.Printf("[coordinator] collector %s is due (interval=%v, last_run=%v)",
-				coll.Name(), interval, lastRun)
+			c.logger.Printf("[coordinator] collector %s is due (interval=%v, last_run=%v, failures=%d)",
+				coll.Name(), coll.Interval(), st.lastRun, st.failures)
 		}
 	}
 	return due
@@ -355,6 +446,7 @@ func (c *Coordinator) CollectAll(ctx context.Context) (*CollectionResult, error)
 	}
 
 	wg.Wait()
+	c.recordOutcomes(ctx, collectors, result)
 	result.FinishedAt = time.Now()
 
 	if result.HasErrors() {
@@ -391,6 +483,7 @@ func (c *Coordinator) RunCollector(ctx context.Context, name string, snapshotID 
 	result := &CollectionResult{StartedAt: time.Now(), Errors: make(map[string]error)}
 	var errorsMu sync.Mutex
 	c.runCollector(ctx, target, snapshotID, result, &errorsMu)
+	c.recordOutcomes(ctx, []Collector{target}, result)
 	return result.Errors[name]
 }
 

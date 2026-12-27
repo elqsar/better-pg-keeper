@@ -244,3 +244,56 @@ func TestCollectWaitsForQueryStats(t *testing.T) {
 		t.Errorf("without query statistics the collector should fail to be retried, got %v", err)
 	}
 }
+
+// slowPlanner never answers before the caller's context ends.
+type slowPlanner struct{ *fakePlanner }
+
+func (s slowPlanner) ExplainGeneric(ctx context.Context, query string) (*models.ExplainPlan, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestCollectKeepsFindingsWhenOutOfTime(t *testing.T) {
+	f := newFixture(t)
+	first := f.collect(t)
+	if len(first.Queries[0].SeqScans) != 1 {
+		t.Fatalf("first run = %+v, want a proposal", first.Queries[0])
+	}
+
+	run := func() *models.QueryPlanReport {
+		t.Helper()
+		id, err := f.storage.CreateSnapshot(context.Background(), &models.Snapshot{InstanceID: f.instance, CapturedAt: f.now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := f.coll.Collect(ctx, id); err != nil {
+			t.Fatalf("running out of time must not fail the collector: %v", err)
+		}
+		report, err := f.storage.GetQueryPlans(context.Background(), id)
+		if err != nil || report == nil {
+			t.Fatalf("report = %v, %v", report, err)
+		}
+		return report
+	}
+
+	// Plans have expired, and planning again takes too long.
+	f.coll.planner = slowPlanner{f.planner}
+	f.now = f.now.Add(replanAfter + time.Hour)
+	for i, q := range run().Queries {
+		prev := first.Queries[i]
+		if q.Error != "" || !q.ExplainedAt.Equal(prev.ExplainedAt) || !reflect.DeepEqual(q.SeqScans, prev.SeqScans) {
+			t.Errorf("query %d = %+v, want the earlier findings %+v", q.QueryID, q, prev)
+		}
+	}
+
+	// Without earlier findings the query is marked for the next run.
+	f = newFixture(t)
+	f.coll.planner = slowPlanner{f.planner}
+	for _, q := range run().Queries {
+		if !strings.Contains(q.Error, "ran out of time") {
+			t.Errorf("query %d error = %q", q.QueryID, q.Error)
+		}
+	}
+}

@@ -970,3 +970,31 @@ func TestCoordinatorRecordsCoverage(t *testing.T) {
 		t.Errorf("expected no snapshot for the failed collector, got %d", snap.ID)
 	}
 }
+
+// slowBloatClient measures until its context ends, then returns what it has,
+// as the real client does.
+type slowBloatClient struct{ *mockPGClient }
+
+func (s slowBloatClient) GetTableBloat(ctx context.Context) ([]models.BloatInfo, error) {
+	<-ctx.Done()
+	return s.tableBloat, nil
+}
+
+func TestBloatCollectorSavesWhenMeasuringRunsLong(t *testing.T) {
+	storage := setupTestStorage(t)
+	instanceID := setupTestInstance(t, storage)
+	pg := slowBloatClient{&mockPGClient{version: "16", tableBloat: []models.BloatInfo{
+		{SchemaName: "public", RelName: "big", NDeadTup: 5000, NLiveTup: 10000, BloatPercent: 50},
+	}}}
+	coord := collector.NewCoordinator(collector.CoordinatorConfig{PGClient: pg, Storage: storage, InstanceID: instanceID})
+	coord.RegisterCollector(schema.NewBloatCollector(schema.BloatCollectorConfig{PGClient: pg, Storage: storage, InstanceID: instanceID}))
+
+	result, err := coord.CollectWithTimeout(context.Background(), 3*time.Second)
+	if err != nil || result.HasErrors() {
+		t.Fatalf("collection failed: %v, %v", err, result.Errors)
+	}
+	rows, err := storage.GetBloatStats(context.Background(), result.SnapshotID)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("saved rows = %+v, %v, want one", rows, err)
+	}
+}

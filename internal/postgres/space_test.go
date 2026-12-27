@@ -1,7 +1,9 @@
 package postgres
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/elqsar/pganalyzer/internal/models"
 )
@@ -34,5 +36,22 @@ func TestSelectHeapCandidatesIsBoundedAndIncludesLargeCleanHeaps(t *testing.T) {
 	}
 	if !seen[0] || !seen[19] {
 		t.Fatalf("expected largest heap and dead footprint, got %v", indexes)
+	}
+}
+
+func TestTimeForHeap(t *testing.T) {
+	if !timeForHeap(context.Background()) {
+		t.Error("no deadline should mean no limit")
+	}
+	for left, want := range map[time.Duration]bool{
+		heapMeasureTimeout + time.Second: true,
+		heapMeasureTimeout - time.Second: false,
+		-time.Second:                     false,
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), left)
+		if got := timeForHeap(ctx); got != want {
+			t.Errorf("timeForHeap with %v left = %v, want %v", left, got, want)
+		}
+		cancel()
 	}
 }

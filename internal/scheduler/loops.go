@@ -129,8 +129,7 @@ func (s *Scheduler) executeCollection(ctx context.Context) {
 	result, err := s.runCollection(ctx)
 
 	// A tick where no collectors were due (SnapshotID == 0, no errors) did not
-	// contact PostgreSQL, so it must not advance LastSuccessfulCollection or
-	// clear a prior failure.
+	// contact PostgreSQL, so it must not clear a prior failure.
 	if err == nil && result != nil && result.SnapshotID == 0 && !result.HasErrors() {
 		return
 	}

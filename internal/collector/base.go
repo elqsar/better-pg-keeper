@@ -1,12 +1,25 @@
 package collector
 
 import (
+	"context"
 	"log"
 	"time"
 
 	"github.com/elqsar/pganalyzer/internal/postgres"
 	"github.com/elqsar/pganalyzer/internal/storage/sqlite"
 )
+
+// WorkContext returns a context for a collector's slow, optional work that ends
+// after two thirds of the time ctx has left. The rest is reserved for saving
+// what was gathered: a collector that spends the whole cycle working saves
+// nothing. Without a deadline on ctx there is no limit.
+func WorkContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Until(deadline)*2/3)
+}
 
 // BaseCollector provides shared functionality for all collectors.
 type BaseCollector struct {

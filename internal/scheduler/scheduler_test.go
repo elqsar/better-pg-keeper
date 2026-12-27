@@ -878,12 +878,62 @@ func TestScheduler_NoOpCollectionDoesNotMarkHealthy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	lastSuccess, _ := sched.CollectionStatus()
-	if !lastSuccess.IsZero() {
-		t.Fatalf("no-op collection advanced LastSuccessfulCollection to %v, want zero", lastSuccess)
+	if status := sched.CollectionStatus(); !status.LastSuccess.IsZero() {
+		t.Fatalf("no-op collection advanced LastSuccess to %v, want zero", status.LastSuccess)
 	}
 	if h := sched.GetHealth(); h.TotalCollections != 0 {
 		t.Fatalf("TotalCollections = %d, want 0 for no-op ticks", h.TotalCollections)
+	}
+}
+
+// A failing slow collector is not retried on every tick, and does not hide that
+// the others work.
+func TestScheduler_OneFailingCollector(t *testing.T) {
+	logger := log.New(os.Stdout, "", 0)
+	storage := newMockStorage()
+	coord := collector.NewCoordinator(collector.CoordinatorConfig{
+		PGClient: newMockPGClient(), Storage: storage, InstanceID: 1, Logger: logger,
+	})
+	good := &mockCollector{name: "good", interval: 50 * time.Millisecond}
+	bad := &mockCollector{name: "bad", interval: time.Hour, shouldFail: true}
+	coord.RegisterCollectors(good, bad)
+	sched, err := scheduler.NewScheduler(scheduler.Config{
+		SchedulerConfig: &config.SchedulerConfig{
+			SnapshotInterval: config.Duration(50 * time.Millisecond),
+			AnalysisInterval: config.Duration(time.Hour),
+		},
+		Coordinator: coord,
+		Analyzer:    analyzer.NewMainAnalyzer(storage, nil),
+		Suggester:   suggester.NewSuggester(storage, nil, logger),
+		Storage:     storage,
+		InstanceID:  1,
+		Logger:      logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sched.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); good.collectCount.Load() < 4 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := sched.Stop(); err != nil {
+		t.Fatal(err)
+	}
+
+	if n := good.collectCount.Load(); n < 4 {
+		t.Fatalf("good collector ran %d times, want at least 4", n)
+	}
+	if n := bad.collectCount.Load(); n != 1 {
+		t.Errorf("failing hourly collector ran %d times, want 1 before its first retry", n)
+	}
+	status := sched.CollectionStatus()
+	if status.LastSuccess.IsZero() {
+		t.Error("LastSuccess is zero although a collector succeeded")
+	}
+	if len(status.Failing) != 1 || status.Failing[0].Name != "bad" || status.Failing[0].Error == "" {
+		t.Errorf("Failing = %+v, want only bad with its error", status.Failing)
 	}
 }
 

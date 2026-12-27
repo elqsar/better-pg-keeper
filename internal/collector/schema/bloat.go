@@ -71,7 +71,9 @@ func (c *BloatCollector) Collect(ctx context.Context, snapshotID int64) error {
 	c.Logf("collecting bloat stats for snapshot %d", snapshotID)
 
 	// Fetch bloat information from PostgreSQL
-	bloatInfo, err := c.PGClient().GetTableBloat(ctx)
+	workCtx, cancel := collector.WorkContext(ctx)
+	defer cancel()
+	bloatInfo, err := c.PGClient().GetTableBloat(workCtx)
 	if err != nil {
 		return err
 	}

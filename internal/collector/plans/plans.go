@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -103,7 +104,9 @@ type rankedQuery struct {
 
 // Collect plans the busiest queries and stores the report with the snapshot.
 // A query that cannot be planned is recorded with its error; only a failure to
-// read the query list or to store the report fails the collector.
+// read the query list or to store the report fails the collector. Queries there
+// was no time for keep their previous findings, so running out of time does not
+// make their index proposals look resolved.
 func (c *Collector) Collect(ctx context.Context, snapshotID int64) error {
 	ranked, total, err := c.rankQueries(ctx)
 	if err != nil {
@@ -123,6 +126,9 @@ func (c *Collector) Collect(ctx context.Context, snapshotID int64) error {
 
 	j := &judge{c: c, hypo: report.HypoPG, tables: make(map[string]*models.TableIndexInfo)}
 	now := c.now()
+	workCtx, cancel := collector.WorkContext(ctx)
+	defer cancel()
+	skipped := 0
 	for _, q := range ranked {
 		finding := models.QueryPlanFinding{
 			QueryID:     q.id,
@@ -133,21 +139,46 @@ func (c *Collector) Collect(ctx context.Context, snapshotID int64) error {
 			finding.TimeShare = q.timeMs / total
 		}
 
-		if prev, ok := previous[q.id]; ok && prev.Query == q.text && now.Sub(prev.ExplainedAt) < replanAfter && prev.Error == "" {
-			finding.ExplainedAt = prev.ExplainedAt
-			finding.TotalCost = prev.TotalCost
-			finding.SeqScans = prev.SeqScans
-			// The plan is reused, but indexes may have been added since.
-			for i := range finding.SeqScans {
-				j.recheck(ctx, &finding.SeqScans[i])
+		prev, known := previous[q.id]
+		known = known && prev.Query == q.text
+		result := finding
+		if workCtx.Err() == nil {
+			if known && now.Sub(prev.ExplainedAt) < replanAfter && prev.Error == "" {
+				reusePlan(&result, prev)
+				// The plan is reused, but indexes may have been added since.
+				for i := range result.SeqScans {
+					j.recheck(workCtx, &result.SeqScans[i])
+				}
+			} else {
+				c.plan(workCtx, j, &result, now)
 			}
-		} else {
-			c.plan(ctx, j, &finding, now)
 		}
-		report.Queries = append(report.Queries, finding)
+		// Time may also have run out halfway, leaving a partial result.
+		if workCtx.Err() != nil {
+			skipped++
+			result = finding
+			if known {
+				reusePlan(&result, prev)
+			} else {
+				result.Error = "not planned yet: the collection ran out of time"
+			}
+		}
+		report.Queries = append(report.Queries, result)
+	}
+	if skipped > 0 {
+		c.Logf("ran out of time: %d of %d queries keep their previous findings or wait for the next run", skipped, len(ranked))
 	}
 
 	return c.Storage().SaveQueryPlans(ctx, snapshotID, report)
+}
+
+// reusePlan copies what an earlier run found out about a query. The scans are
+// cloned because rechecking them modifies them.
+func reusePlan(f *models.QueryPlanFinding, prev models.QueryPlanFinding) {
+	f.ExplainedAt = prev.ExplainedAt
+	f.TotalCost = prev.TotalCost
+	f.SeqScans = slices.Clone(prev.SeqScans)
+	f.Error = prev.Error
 }
 
 // plan explains one query and judges each of its sequential scans.

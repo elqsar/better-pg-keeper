@@ -257,8 +257,9 @@ notifications:
   notify_resolved: true
   resolve_grace: 1h
 
-  # Alert when no collection has succeeded for this long, e.g. PostgreSQL is
-  # unreachable or the monitoring role lost a permission (0 = off).
+  # Alert when nothing has been collected for this long, e.g. PostgreSQL is
+  # unreachable, or when one collector keeps failing for this long, e.g. the
+  # monitoring role lost a permission (0 = off).
   # Default: 15m
   collection_stale_after: 15m
 

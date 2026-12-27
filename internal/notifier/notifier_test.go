@@ -123,11 +123,14 @@ func (r *recorder) take() []Message {
 }
 
 type fakeCollection struct {
-	last time.Time
-	err  string
+	last    time.Time
+	err     string
+	failing []models.CollectorFailure
 }
 
-func (f *fakeCollection) CollectionStatus() (time.Time, string) { return f.last, f.err }
+func (f *fakeCollection) CollectionStatus() models.CollectionHealth {
+	return models.CollectionHealth{LastSuccess: f.last, LastError: f.err, Failing: f.failing}
+}
 
 type harness struct {
 	n       *Notifier
@@ -327,6 +330,56 @@ func TestCollectionAlertAndRecovery(t *testing.T) {
 	h.coll.last, h.coll.err = h.now.Add(time.Minute), ""
 	msgs = h.tick(t, time.Minute)
 	if len(msgs) != 1 || !strings.Contains(msgs[0].Title, "recovered") {
+		t.Fatalf("msgs = %+v, want recovery", msgs)
+	}
+}
+
+// One broken collector must not read as "issues are not being detected" while
+// the others work.
+func TestSingleFailingCollectorAlert(t *testing.T) {
+	h := newHarness(t, func(c *config.NotificationsConfig) {
+		c.CollectionStaleAfter = config.Duration(15 * time.Minute)
+	})
+	start := h.now
+	bloat := models.CollectorFailure{Name: "bloat", Since: start, Error: "statement timeout"}
+	h.coll.err = "collection errors"
+	h.coll.failing = []models.CollectorFailure{bloat}
+
+	h.coll.last = start.Add(14 * time.Minute)
+	if msgs := h.tick(t, 14*time.Minute); len(msgs) != 0 {
+		t.Fatalf("alerted before threshold: %+v", msgs)
+	}
+
+	h.coll.last = start.Add(16 * time.Minute)
+	msgs := h.tick(t, 2*time.Minute)
+	if len(msgs) != 1 || !strings.Contains(msgs[0].Title, "some data collection is failing: bloat") ||
+		!strings.Contains(msgs[0].Detail, "statement timeout") || strings.Contains(msgs[0].Detail, "not being detected") {
+		t.Fatalf("msgs = %+v, want one alert naming bloat", msgs)
+	}
+
+	h.coll.last = start.Add(17 * time.Minute)
+	if msgs := h.tick(t, time.Minute); len(msgs) != 0 {
+		t.Fatalf("alert repeated before renotify_after: %+v", msgs)
+	}
+
+	// Another collector joining is news.
+	h.coll.failing = append(h.coll.failing, models.CollectorFailure{Name: "query_plans", Since: start, Error: "x"})
+	if msgs := h.tick(t, time.Minute); len(msgs) != 1 || !strings.Contains(msgs[0].Title, "bloat, query_plans") {
+		t.Fatalf("msgs = %+v, want an alert naming both", msgs)
+	}
+
+	// So is everything stopping, and one collector staying broken afterwards.
+	if msgs := h.tick(t, 20*time.Minute); len(msgs) != 1 || !strings.Contains(msgs[0].Detail, "not being detected") {
+		t.Fatalf("msgs = %+v, want the outage alert", msgs)
+	}
+	h.coll.last = h.now.Add(time.Minute)
+	h.coll.failing = []models.CollectorFailure{bloat}
+	if msgs := h.tick(t, time.Minute); len(msgs) != 1 || !strings.Contains(msgs[0].Title, "failing: bloat") {
+		t.Fatalf("msgs = %+v, want the bloat alert after the outage", msgs)
+	}
+
+	h.coll.last, h.coll.err, h.coll.failing = h.now.Add(time.Minute), "", nil
+	if msgs := h.tick(t, time.Minute); len(msgs) != 1 || !strings.Contains(msgs[0].Title, "recovered") {
 		t.Fatalf("msgs = %+v, want recovery", msgs)
 	}
 }
