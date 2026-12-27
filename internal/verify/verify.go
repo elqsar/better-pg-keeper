@@ -235,9 +235,11 @@ func comparePeriods(id int64, beforeSamples, afterSamples []models.QueryHistoryS
 // pg_stat_statements counters, so the period is the sum of the deltas between
 // consecutive samples. Each delta covers the interval ending at its sample, so
 // a sample at or before from (within baselineLeadIn) is only the baseline. A
-// counter that went down was reset, and counts from zero.
+// counter that went down was reset, and counts from zero. A sample that stayed
+// current for a while shows the query was idle, not that data is missing.
 func period(samples []models.QueryHistorySample, from, to time.Time) *Period {
 	var prev *models.QueryHistorySample
+	var prevAt time.Time // when prev was last current, up to from
 	var p *Period
 	for i := range samples {
 		s := &samples[i]
@@ -247,15 +249,19 @@ func period(samples []models.QueryHistorySample, from, to time.Time) *Period {
 		if !s.SampledAt.After(from) {
 			// Ignore stale baselines older than baselineLeadIn so a collection
 			// outage before from does not blend pre-fix execution into the period.
-			if from.Sub(s.SampledAt) <= baselineLeadIn {
-				prev = s
+			until := s.Until()
+			if baseline := minTime(until, from); from.Sub(baseline) <= baselineLeadIn {
+				prev, prevAt = s, baseline
+			}
+			if until.After(from) {
+				p = &Period{From: from, To: minTime(until, to)}
 			}
 			continue
 		}
 		if p == nil {
 			p = &Period{From: s.SampledAt}
 			if prev != nil {
-				p.From = prev.SampledAt
+				p.From = prevAt
 			}
 		}
 		if prev != nil {
@@ -266,7 +272,7 @@ func period(samples []models.QueryHistorySample, from, to time.Time) *Period {
 			p.Calls += calls
 			p.MeanMs += total // summed here, divided below
 		}
-		p.To = s.SampledAt
+		p.To = minTime(s.Until(), to)
 		prev = s
 	}
 	if p == nil {

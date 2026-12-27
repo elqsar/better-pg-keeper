@@ -64,7 +64,18 @@ type QueryStat struct {
 // QueryHistorySample is an independently retained pg_stat_statements sample.
 type QueryHistorySample struct {
 	SampledAt time.Time `json:"sampled_at"`
+	// LastSeenAt is when the counters were last seen unchanged, i.e. the query
+	// did not run from SampledAt until then. It can be some minutes behind.
+	LastSeenAt time.Time `json:"last_seen_at"`
 	QueryStat
+}
+
+// Until returns the end of the time the sample covers.
+func (s *QueryHistorySample) Until() time.Time {
+	if s.LastSeenAt.Before(s.SampledAt) {
+		return s.SampledAt
+	}
+	return s.LastSeenAt
 }
 
 // QueryStatDelta represents the difference in query statistics between two snapshots.

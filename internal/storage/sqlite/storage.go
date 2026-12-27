@@ -623,17 +623,11 @@ func (s *SQLiteStorage) SaveQueryStats(ctx context.Context, snapshotID int64, st
 		return fmt.Errorf("preparing statement: %w", err)
 	}
 	defer stmt.Close()
-	historyStmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO query_history (
-			instance_id, sampled_at, sampled_at_unix_ns, queryid, query, calls, total_exec_time,
-			mean_exec_time, min_exec_time, max_exec_time, rows, shared_blks_hit,
-			shared_blks_read, plans, total_plan_time
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`)
+	history, err := newHistoryWriter(ctx, tx, instanceID, sampledAt)
 	if err != nil {
-		return fmt.Errorf("preparing query history: %w", err)
+		return err
 	}
-	defer historyStmt.Close()
+	defer history.close()
 
 	for _, stat := range stats {
 		_, err := stmt.ExecContext(ctx,
@@ -644,13 +638,8 @@ func (s *SQLiteStorage) SaveQueryStats(ctx context.Context, snapshotID int64, st
 		if err != nil {
 			return fmt.Errorf("inserting query stat: %w", err)
 		}
-		if _, err := historyStmt.ExecContext(ctx,
-			instanceID, sampledAt, sampledAt.UnixNano(), stat.QueryID, stat.Query, stat.Calls,
-			stat.TotalExecTime, stat.MeanExecTime, stat.MinExecTime,
-			stat.MaxExecTime, stat.Rows, stat.SharedBlksHit, stat.SharedBlksRead,
-			stat.Plans, stat.TotalPlanTime,
-		); err != nil {
-			return fmt.Errorf("inserting query history: %w", err)
+		if err := history.add(ctx, &stat); err != nil {
+			return err
 		}
 	}
 

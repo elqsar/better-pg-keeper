@@ -181,7 +181,7 @@ func TestQueryHistoryMigrationBackfillsLegacySnapshots(t *testing.T) {
 	for _, statement := range []string{
 		"DROP TABLE query_history",
 		"UPDATE snapshots SET captured_at = captured_at || ' m=+123'",
-		"DELETE FROM _migrations WHERE version IN (14, 15)",
+		"DELETE FROM _migrations WHERE version IN (14, 15, 25)",
 	} {
 		if _, err := storage.DB().ExecContext(ctx, statement); err != nil {
 			t.Fatal(err)

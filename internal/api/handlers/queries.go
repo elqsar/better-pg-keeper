@@ -71,6 +71,7 @@ type QueryHistoryResponse struct {
 
 type QueryHistorySample struct {
 	SampledAt       time.Time `json:"sampled_at"`
+	LastSeenAt      time.Time `json:"last_seen_at"`
 	Query           string    `json:"query"`
 	Calls           int64     `json:"calls"`
 	TotalExecTimeMs float64   `json:"total_exec_time_ms"`
@@ -226,7 +227,7 @@ func (h *QueriesHandler) GetQueryHistory(c echo.Context) error {
 	response := QueryHistoryResponse{QueryID: queryID, Samples: make([]QueryHistorySample, 0, len(samples)), Limit: limit, Offset: offset}
 	for _, sample := range samples {
 		response.Samples = append(response.Samples, QueryHistorySample{
-			SampledAt: sample.SampledAt, Query: sample.Query, Calls: sample.Calls,
+			SampledAt: sample.SampledAt, LastSeenAt: sample.LastSeenAt, Query: sample.Query, Calls: sample.Calls,
 			TotalExecTimeMs: sample.TotalExecTime, MeanExecTimeMs: sample.MeanExecTime,
 			MinExecTimeMs: sample.MinExecTime, MaxExecTimeMs: sample.MaxExecTime,
 			Rows: sample.Rows, SharedBlksHit: sample.SharedBlksHit,

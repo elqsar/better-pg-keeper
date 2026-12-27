@@ -330,7 +330,7 @@ docker run -d \
 ### Queries
 - `GET /api/v1/queries` - List queries with pagination
 - `GET /api/v1/queries/top` - Top N queries by metric
-- `GET /api/v1/queries/:id/history` - Retained query samples; accepts RFC3339 `from`/`to`, `limit`, and `offset`
+- `GET /api/v1/queries/:id/history` - Retained query samples; accepts RFC3339 `from`/`to`, `limit`, and `offset`. A sample is only added when the query ran: its counters held from `sampled_at` until `last_seen_at` (which can be up to 10 minutes behind)
 - `POST /api/v1/queries/:id/explain` - Get EXPLAIN plan for a query. Without parameter
   values it returns the generic plan of the normalized query; the query is never executed.
 
